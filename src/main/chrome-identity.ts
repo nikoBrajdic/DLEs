@@ -64,31 +64,85 @@ export function manualLocalStoragePath(): string {
 /** origin → key/value map */
 export type LocalStorageDump = Record<string, Record<string, string>>;
 
+/** Infer origin from well-known localStorage key prefixes. */
+function inferOriginFromKeys(keys: string[]): string | null {
+  const joined = keys.join(" ");
+  if (/^maptap_|maptap_/m.test(joined) || keys.some((k) => k.startsWith("maptap_"))) {
+    return "https://maptap.gg";
+  }
+  if (keys.some((k) => /centumth|supabase/i.test(k))) return "https://www.centumth.com";
+  if (keys.some((k) => /majority/i.test(k))) return "https://www.majoritygame.com";
+  if (keys.some((k) => /magnitudle|size-it-up|sizeItUp/i.test(k))) {
+    return "https://magnitudle.com";
+  }
+  if (keys.some((k) => /topfive|top.?5/i.test(k))) return "https://topfivetrivia.com";
+  if (keys.some((k) => /trivmount/i.test(k))) return "https://www.trivmount.com";
+  return null;
+}
+
+/**
+ * Repair a common paste mistake:
+ *   { "origin": " "localStorage": { ... } }
+ * → { "origin": "https://…", "localStorage": { ... } }
+ */
+export function repairLocalStorageJson(raw: string): string {
+  let text = raw.replace(/^\uFEFF/, "").trim();
+  // Missing origin URL + missing comma: "origin": " "localStorage"
+  text = text.replace(
+    /"origin"\s*:\s*"\s*"localStorage"\s*:/,
+    '"origin": "https://maptap.gg", "localStorage":'
+  );
+  // Empty / whitespace-only origin with a proper comma still present
+  text = text.replace(
+    /"origin"\s*:\s*"\s*"\s*,\s*"localStorage"\s*:/,
+    '"origin": "https://maptap.gg", "localStorage":'
+  );
+  return text;
+}
+
 export function parseLocalStorageInput(raw: string): {
   ok: boolean;
   dump: LocalStorageDump;
   errors: string[];
 } {
-  const text = raw.replace(/^\uFEFF/, "").trim();
+  const errors: string[] = [];
+  let text = repairLocalStorageJson(raw);
   if (!text) return { ok: false, dump: {}, errors: ["empty input"] };
+
   let data: unknown;
   try {
     data = JSON.parse(text);
-  } catch {
-    return { ok: false, dump: {}, errors: ["Not valid JSON"] };
+  } catch (err) {
+    return {
+      ok: false,
+      dump: {},
+      errors: [
+        `Not valid JSON (${String(err).replace(/^Error:\s*/, "")}). ` +
+          `Common fix: use {"origin":"https://maptap.gg","localStorage":{...}} ` +
+          `(comma after the origin URL; do not leave origin empty).`,
+      ],
+    };
   }
 
   const dump: LocalStorageDump = {};
 
   const add = (origin: string, map: unknown) => {
-    if (!origin || !map || typeof map !== "object" || Array.isArray(map)) return;
-    const host = origin.replace(/\/$/, "");
+    if (!map || typeof map !== "object" || Array.isArray(map)) return;
+    let host = (origin || "").trim().replace(/\/$/, "");
     const clean: Record<string, string> = {};
     for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
       if (v == null) continue;
       clean[k] = typeof v === "string" ? v : JSON.stringify(v);
     }
-    if (Object.keys(clean).length) dump[host] = { ...(dump[host] || {}), ...clean };
+    if (!Object.keys(clean).length) return;
+    if (!host || host === "https:" || host === "http:") {
+      host = inferOriginFromKeys(Object.keys(clean)) || "";
+    }
+    if (!host) {
+      errors.push("Could not infer origin — set \"origin\": \"https://maptap.gg\"");
+      return;
+    }
+    dump[host] = { ...(dump[host] || {}), ...clean };
   };
 
   // Single console export: { origin, localStorage }
@@ -96,26 +150,37 @@ export function parseLocalStorageInput(raw: string): {
     data &&
     typeof data === "object" &&
     !Array.isArray(data) &&
-    "localStorage" in (data as object) &&
-    "origin" in (data as object)
+    "localStorage" in (data as object)
   ) {
-    const row = data as { origin: string; localStorage: unknown };
-    add(String(row.origin), row.localStorage);
+    const row = data as { origin?: string; localStorage: unknown };
+    const origin =
+      (row.origin && String(row.origin).trim()) ||
+      inferOriginFromKeys(Object.keys((row.localStorage as object) || {})) ||
+      "";
+    add(origin, row.localStorage);
   } else if (Array.isArray(data)) {
     for (const row of data) {
       if (!row || typeof row !== "object") continue;
       const r = row as { origin?: string; localStorage?: unknown };
-      if (r.origin && r.localStorage) add(String(r.origin), r.localStorage);
+      if (r.localStorage) {
+        add(String(r.origin || ""), r.localStorage);
+      }
     }
   } else if (data && typeof data === "object") {
-    // Map of origin → object
-    for (const [origin, map] of Object.entries(data as Record<string, unknown>)) {
-      if (origin === "origin" || origin === "localStorage") continue;
-      add(origin, map);
+    const obj = data as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    const httpKeys = keys.filter((k) => k.startsWith("http"));
+    // Bare flat localStorage bag (maptap_stats, maptap_history, …)
+    if (httpKeys.length === 0 && !("localStorage" in obj)) {
+      add(inferOriginFromKeys(keys) || "", obj);
+    } else {
+      for (const [origin, map] of Object.entries(obj)) {
+        if (origin === "origin" || origin === "localStorage") continue;
+        add(origin, map);
+      }
     }
   }
 
-  const errors: string[] = [];
   if (!Object.keys(dump).length) {
     errors.push("No localStorage entries parsed");
     return { ok: false, dump, errors };
