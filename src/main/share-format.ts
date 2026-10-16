@@ -1,5 +1,21 @@
 /**
- * Normalize game share strings for WhatsApp: drop puzzle #, daily subject, and URLs.
+ * Compact WhatsApp share lines — no game titles, #NN, subjects, or URLs.
+ *
+ * Target shape (comments added later under each block in wrap-up):
+ *
+ *   🎯 96 | 🔵 85 | 🟢 58 | 🟡 22 | ❌ - 261/490
+ *
+ *   ⭐⭐☆⭐☆ - 61% crowd sync
+ *
+ *   100🎯 90🎉 97🔥 85🌟 63🤨 - 828
+ *
+ *   🟥… 80
+ *   …
+ *   Overall Score 412
+ *
+ *   🟥🟧🟨🟩🟦
+ *
+ *   🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧
  */
 
 export function sanitizeShare(gameId: string, raw: string): string {
@@ -32,57 +48,57 @@ function stripUrls(s: string): string {
     .trim();
 }
 
-/** Centumth: drop date/topic + URL; keep Centumth, emoji ranks, Total. */
+/** `🎯 96 | … | ❌ - 261/490` */
 function sanitizeCentumth(text: string): string {
   const lines = stripUrls(text)
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const out: string[] = ["Centumth"];
+  let ranks = "";
+  let total = "";
   for (const line of lines) {
     if (/^Centumth\b/i.test(line)) continue;
-    const total = line.match(/Total:\s*\d+\/490/i);
-    if (total) {
-      out.push(total[0]);
-      continue;
-    }
+    const t = line.match(/(\d+)\s*\/\s*490/);
+    if (t) total = `${t[1]}/490`;
     if (line.includes("|") || /[🎯🔵🟢🟡🟠💡❌⬜]/.test(line)) {
-      out.push(line);
+      ranks = line.replace(/^Centumth\b[^\n]*/i, "").trim();
     }
   }
-  return out.join("\n");
+  if (ranks && total) return `${ranks} - ${total}`;
+  if (ranks) return ranks;
+  if (total) return total;
+  return stripUrls(text);
 }
 
-/** Majority: drop #N and URL. */
+/** `⭐⭐☆⭐☆ - 61% crowd sync` */
 function sanitizeMajority(text: string): string {
   const lines = stripUrls(text)
     .split("\n")
     .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => l.replace(/^Majority\s*#\d+\s*/i, "Majority").trim());
+    .filter(Boolean);
 
-  const out: string[] = [];
-  let sawHeader = false;
+  let stars = "";
+  let sync = "";
   for (const line of lines) {
-    if (/^Majority$/i.test(line)) {
-      if (!sawHeader) {
-        out.push("Majority");
-        sawHeader = true;
-      }
-      continue;
+    if (/^Majority\b/i.test(line)) continue;
+    if (/[⭐☆★☆]/.test(line) && !/\d/.test(line.replace(/[⭐☆★☆\s]/g, ""))) {
+      stars = line.replace(/[^⭐☆★☆]/g, "");
+      // normalize ★→⭐ if needed
+      stars = stars.replace(/★/g, "⭐").replace(/☆/g, "☆");
+    } else if (/[⭐☆]/.test(line) && line.length <= 12) {
+      stars = line.replace(/[^⭐☆]/g, "");
     }
-    if (!sawHeader) {
-      out.push("Majority");
-      sawHeader = true;
-    }
-    out.push(line);
+    const m = line.match(/(\d+)\s*%\s*crowd sync/i);
+    if (m) sync = `${m[1]}% crowd sync`;
   }
-  if (!sawHeader) out.unshift("Majority");
-  return out.join("\n");
+  if (stars && sync) return `${stars} - ${sync}`;
+  if (stars) return stars;
+  if (sync) return sync;
+  return stripUrls(text);
 }
 
-/** MapTap: drop host/date; keep emoji scores + final score. */
+/** `100🎯 90🎉 … - 828` */
 function sanitizeMaptap(text: string): string {
   let s = stripUrls(text);
   s = s
@@ -92,93 +108,108 @@ function sanitizeMaptap(text: string): string {
       /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}\b/gi,
       ""
     )
+    .replace(/Final score:\s*/i, "")
     .replace(/\s{2,}/g, " ")
     .trim();
-  const final = s.match(/Final score:\s*\d+/i)?.[0] ?? "";
-  const emos = s.replace(/Final score:\s*\d+/i, "").trim();
-  const parts = ["MapTap"];
-  if (emos) parts.push(emos);
-  if (final) parts.push(final);
-  return parts.join("\n");
+
+  const scoreMatch = s.match(/(\d+)\s*$/);
+  const score = scoreMatch ? scoreMatch[1] : "";
+  let emos = s;
+  if (scoreMatch) emos = s.slice(0, scoreMatch.index).trim();
+  // drop trailing punctuation
+  emos = emos.replace(/[-–—]\s*$/, "").trim();
+  if (emos && score) return `${emos} - ${score}`;
+  return s;
 }
 
-/** Magnitudle: drop URL only. */
+/** Bars then `Overall Score N` (score line last). */
 function sanitizeMagnitudle(text: string): string {
-  return stripUrls(text)
+  const lines = stripUrls(text)
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .join("\n");
+    .filter((l) => !/^Size It Up\b/i.test(l));
+
+  const bars: string[] = [];
+  let overall = "";
+  for (const line of lines) {
+    const o = line.match(/Overall Score\s+(\d+)/i);
+    if (o) {
+      overall = `Overall Score ${o[1]}`;
+      continue;
+    }
+    if (/[🟥🟧🟨🟩🟦⬜⬛]/.test(line)) bars.push(line);
+  }
+  const out = [...bars];
+  if (overall) out.push(overall);
+  return out.join("\n") || stripUrls(text);
 }
 
-/** Top 5: drop category, (#N), URL. */
+/** Just the emoji grid. */
 function sanitizeTopfive(text: string): string {
   const lines = stripUrls(text)
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean)
-    .map((l) => l.replace(/^Top 5\s+.+?\s*\(#\d+\)\s*/i, "Top 5").trim());
+    .filter((l) => !/^Top 5\b/i.test(l));
 
-  const out: string[] = [];
-  let sawHeader = false;
-  for (const line of lines) {
-    if (/^Top 5$/i.test(line)) {
-      if (!sawHeader) {
-        out.push("Top 5");
-        sawHeader = true;
-      }
-      continue;
-    }
-    if (!sawHeader) {
-      out.push("Top 5");
-      sawHeader = true;
-    }
-    out.push(line);
-  }
-  if (!sawHeader) out.unshift("Top 5");
-  return out.join("\n");
+  const grid = lines.find((l) => /[🟥🟧🟨🟩🟦⬜⬛]/.test(l) && !/\d/.test(l));
+  if (grid) return grid.replace(/[^🟥🟧🟨🟩🟦⬜⬛]/g, "");
+  // fallback: first emoji-heavy line
+  const any = lines.find((l) => /[🟥🟧🟨🟩🟦⬜]/.test(l));
+  return any || stripUrls(text);
 }
 
-/** Trivmount: drop #N and URL. */
+/** Climb bars only (drop Trivmount # / SUMMIT / URL). */
 function sanitizeTrivmount(text: string): string {
-  return stripUrls(text)
+  const lines = stripUrls(text)
     .split("\n")
     .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => l.replace(/^Trivmount\s*#\d+\s*/i, "Trivmount ").replace(/\s+/g, " ").trim())
-    .join("\n");
+    .filter(Boolean);
+
+  for (const line of lines) {
+    if (/[🟧🟥⬛]/.test(line) && !/Trivmount/i.test(line)) {
+      return line.replace(/[^🟧🟥⬛]/g, "");
+    }
+    // sometimes bars are on the same line as the title
+    const bars = line.match(/[🟧🟥⬛]+/);
+    if (bars) return bars[0];
+  }
+  return stripUrls(text);
 }
 
 /**
- * Complete example WhatsApp paste after sanitization
- * (illustrative scores — structure is what the app produces).
+ * Build the full WhatsApp paste from per-game sanitized blocks + comments.
  */
-export const EXAMPLE_WHATSAPP_WRAPUP = `DLE 2026-10-16
+export function buildWhatsAppWrapup(
+  sections: Array<{ shareText: string | null; comment: string }>
+): string {
+  const blocks: string[] = [];
+  for (const s of sections) {
+    const body = (s.shareText || "").trim();
+    if (!body) continue;
+    const comment = (s.comment || "").trim();
+    blocks.push(comment ? `${body}\n${comment}` : body);
+  }
+  return blocks.join("\n\n") + (blocks.length ? "\n" : "");
+}
 
-Centumth
-🎯 96 | 🔵 85 | 🟢 58 | 🟡 22 | ❌
-Total: 261/490
+/** Illustrative full-day paste (comments optional under each block). */
+export const EXAMPLE_WHATSAPP_WRAPUP = `🎯 96 | 🔵 85 | 🟢 58 | 🟡 22 | ❌ - 261/490
+felt lucky on the deep cuts
 
-Majority
-⭐⭐☆⭐☆
-3/5 majorities · 61% crowd sync
+⭐⭐☆⭐☆ - 61% crowd sync
 
-MapTap
-100🎯 90🎉 97🔥 85🌟 63🤨
-Final score: 828
-
-Size It Up
-Overall Score 412
+100🎯 90🎉 97🔥 85🌟 63🤨 - 828
 
 🟥🟥🟥🟥⬜ 80
 🟥🟥🟥⬜⬜ 62
 🟥🟥🟥🟥🟥 95
 🟥🟥🟥🟥⬜ 78
 🟥🟥🟥⬜⬜ 97
+Overall Score 412
 
-Top 5
 🟥🟧🟨🟩🟦
 
-Trivmount ⛰️ SUMMIT
 🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧
 `;

@@ -141,24 +141,15 @@ function applyState(next: ShellState): void {
 
 function buildWhatsAppMessage(): string {
   if (!state) return "";
-  const lines: string[] = [];
-  lines.push(`DLE ${state.dayState.date}`);
-  lines.push("");
+  const blocks: string[] = [];
   for (const game of state.games) {
     const score = state.dayState.scores[game.id];
     const text = score?.shareText?.trim();
-    if (text) {
-      lines.push(text);
-      if (score.comment?.trim()) {
-        lines.push(`💬 ${score.comment.trim()}`);
-      }
-      lines.push("");
-    } else {
-      lines.push(`${game.name}: (missing)`);
-      lines.push("");
-    }
+    if (!text) continue;
+    const comment = score?.comment?.trim();
+    blocks.push(comment ? `${text}\n${comment}` : text);
   }
-  return lines.join("\n").trim() + "\n";
+  return blocks.length ? blocks.join("\n\n") + "\n" : "";
 }
 
 function renderWrapup(): void {
