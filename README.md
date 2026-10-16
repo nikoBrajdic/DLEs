@@ -27,6 +27,10 @@ npm run dist:win
 
 Output: `release\DLE-Scores-0.1.0-portable.exe`
 
+Prefer **`release\win-unpacked\DLE Scores.exe`** while iterating (portable is a self-extractor; the console prompt returns immediately even when the app is open).
+
+If a window still does not appear, open `%APPDATA%\dle-score-app\boot.log` — a working start logs `window shown`.
+
 From WSL, sync sources to that Windows folder first:
 
 ```bash

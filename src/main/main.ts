@@ -5,7 +5,9 @@ import {
   ipcMain,
   clipboard,
   session,
+  dialog,
 } from "electron";
+import fs from "fs";
 import path from "path";
 import { loadGamesConfig } from "./games-config";
 import {
@@ -19,6 +21,20 @@ import {
   readClipboardText,
 } from "./clipboard-watch";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
+
+function bootLog(msg: string): void {
+  try {
+    const dir = app.getPath("userData");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(
+      path.join(dir, "boot.log"),
+      `[${new Date().toISOString()}] ${msg}\n`,
+      "utf8"
+    );
+  } catch {
+    // ignore
+  }
+}
 
 const TAB_BAR_HEIGHT = 48;
 const CLIPBOARD_POLL_MS = 900;
@@ -48,16 +64,31 @@ function rendererHtml(): string {
   return path.join(__dirname, "..", "renderer", "index.html");
 }
 
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (!mainWindow.isVisible()) {
+    mainWindow.show();
+  }
+  mainWindow.maximize();
+  mainWindow.focus();
+  mainWindow.moveTop();
+  windowMode = "maximized";
+  layoutViews();
+  // BrowserView sometimes needs a second layout tick on Windows after show/maximize
+  setTimeout(() => layoutViews(), 50);
+  setTimeout(() => layoutViews(), 250);
+  bootLog("window shown");
+}
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
-    show: false,
+    show: true,
     frame: false,
     autoHideMenuBar: true,
     backgroundColor: "#1a1d23",
-    // Use native titlebar DPI / scaling like Chrome
-    paintWhenInitiallyHidden: false,
+    skipTaskbar: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -68,15 +99,21 @@ function createWindow(): void {
     },
   });
 
+  bootLog(`loading shell ${rendererHtml()}`);
   mainWindow.loadFile(rendererHtml());
   applyBrowserZoom(mainWindow.webContents);
 
-  mainWindow.once("ready-to-show", () => {
-    mainWindow?.maximize();
-    mainWindow?.show();
-    windowMode = "maximized";
-    layoutViews();
-  });
+  // ready-to-show is preferred; also force-show on did-finish-load so we never
+  // stay invisible (paintWhenInitiallyHidden:false previously blocked show).
+  let shown = false;
+  const reveal = () => {
+    if (shown) return;
+    shown = true;
+    showMainWindow();
+  };
+  mainWindow.once("ready-to-show", reveal);
+  mainWindow.webContents.once("did-finish-load", reveal);
+  setTimeout(reveal, 1500);
 
   mainWindow.on("resize", () => layoutViews());
   mainWindow.on("maximize", () => {
@@ -155,8 +192,6 @@ function ensureView(game: GameConfig): BrowserView {
       partition,
       zoomFactor: 1,
       backgroundThrottling: true,
-      // Same Chromium defaults as a normal browser tab
-      plugins: true,
     },
   });
 
@@ -427,32 +462,64 @@ if (process.platform === "linux") {
 // Do NOT force device-scale-factor: on Windows 150% DPI that would shrink pages
 // vs Chrome at 100%. Leave DPI to the OS so BrowserViews match a normal browser.
 
-app.whenReady().then(() => {
-  // Allow clipboard writes from game pages without gesture where possible
-  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
-    if (
-      permission === "clipboard-sanitized-write" ||
-      permission === "clipboard-read"
-    ) {
-      cb(true);
-      return;
-    }
-    cb(false);
-  });
-
-  games = loadGamesConfig();
-  dayState = loadDayState(games);
-  registerIpc();
-  createWindow();
-  startClipboardWatch();
-
-  // Lazy-load tabs: only open the first game until the user switches
-  mainWindow?.webContents.once("did-finish-load", () => {
-    if (games[0]) setActiveGame(games[0].id);
-    layoutViews();
-    notifyShell();
-  });
+process.on("uncaughtException", (err) => {
+  bootLog(`uncaughtException: ${err?.stack || err}`);
+  try {
+    dialog.showErrorBox("DLE Scores crashed", String(err?.stack || err));
+  } catch {
+    // ignore
+  }
 });
+process.on("unhandledRejection", (reason) => {
+  bootLog(`unhandledRejection: ${String(reason)}`);
+});
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      showMainWindow();
+    }
+  });
+
+  app.whenReady().then(() => {
+    bootLog(`ready platform=${process.platform} pkg=${app.getAppPath()}`);
+    // Allow clipboard writes from game pages without gesture where possible
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+      if (
+        permission === "clipboard-sanitized-write" ||
+        permission === "clipboard-read"
+      ) {
+        cb(true);
+        return;
+      }
+      cb(false);
+    });
+
+    try {
+      games = loadGamesConfig();
+      dayState = loadDayState(games);
+      registerIpc();
+      createWindow();
+      startClipboardWatch();
+
+      // Lazy-load tabs: only open the first game until the user switches
+      mainWindow?.webContents.once("did-finish-load", () => {
+        bootLog("shell did-finish-load");
+        if (games[0]) setActiveGame(games[0].id);
+        layoutViews();
+        notifyShell();
+      });
+    } catch (err) {
+      bootLog(`startup failure: ${(err as Error)?.stack || err}`);
+      dialog.showErrorBox("DLE Scores failed to start", String(err));
+      app.quit();
+    }
+  });
+}
 
 app.on("window-all-closed", () => {
   stopWatchers();
