@@ -1,0 +1,425 @@
+import {
+  app,
+  BrowserWindow,
+  BrowserView,
+  ipcMain,
+  clipboard,
+  session,
+} from "electron";
+import path from "path";
+import { loadGamesConfig } from "./games-config";
+import {
+  loadDayState,
+  saveDayState,
+  updateGameScore,
+} from "./persistence";
+import {
+  matchAnyGame,
+  matchesGameClipboard,
+  readClipboardText,
+} from "./clipboard-watch";
+import type { DayState, GameConfig, WindowMode } from "../shared/types";
+
+const TAB_BAR_HEIGHT = 48;
+const CLIPBOARD_POLL_MS = 700;
+const DONE_POLL_MS = 1500;
+
+let mainWindow: BrowserWindow | null = null;
+let games: GameConfig[] = [];
+let dayState: DayState;
+let activeGameId: string | null = null;
+let windowMode: WindowMode = "maximized";
+const views = new Map<string, BrowserView>();
+let lastClipboard = "";
+let clipboardTimer: NodeJS.Timeout | null = null;
+let doneTimers = new Map<string, NodeJS.Timeout>();
+
+function rendererHtml(): string {
+  return path.join(__dirname, "..", "renderer", "index.html");
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    show: false,
+    frame: false,
+    autoHideMenuBar: true,
+    backgroundColor: "#1a1d23",
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow.loadFile(rendererHtml());
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.maximize();
+    mainWindow?.show();
+    windowMode = "maximized";
+    layoutViews();
+  });
+
+  mainWindow.on("resize", () => layoutViews());
+  mainWindow.on("maximize", () => {
+    windowMode = "maximized";
+    notifyShell();
+    layoutViews();
+  });
+  mainWindow.on("unmaximize", () => {
+    if (windowMode !== "fullscreen") {
+      windowMode = "windowed";
+      notifyShell();
+    }
+    layoutViews();
+  });
+  mainWindow.on("enter-full-screen", () => {
+    windowMode = "fullscreen";
+    notifyShell();
+    layoutViews();
+  });
+  mainWindow.on("leave-full-screen", () => {
+    windowMode = mainWindow?.isMaximized() ? "maximized" : "windowed";
+    notifyShell();
+    layoutViews();
+  });
+  mainWindow.on("closed", () => {
+    stopWatchers();
+    views.clear();
+    mainWindow = null;
+  });
+}
+
+function layoutViews(): void {
+  if (!mainWindow) return;
+  const [width, height] = mainWindow.getContentSize();
+  const bounds = {
+    x: 0,
+    y: TAB_BAR_HEIGHT,
+    width,
+    height: Math.max(0, height - TAB_BAR_HEIGHT),
+  };
+  for (const [id, view] of views) {
+    if (id === activeGameId) {
+      view.setBounds(bounds);
+      view.setAutoResize({ width: true, height: true });
+    } else {
+      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    }
+  }
+}
+
+function allowClipboard(ses: Electron.Session): void {
+  ses.setPermissionRequestHandler((_wc, permission, cb) => {
+    if (
+      permission === "clipboard-sanitized-write" ||
+      permission === "clipboard-read"
+    ) {
+      cb(true);
+      return;
+    }
+    cb(false);
+  });
+}
+
+function ensureView(game: GameConfig): BrowserView {
+  const existing = views.get(game.id);
+  if (existing) return existing;
+
+  const partition = `persist:game-${game.id}`;
+  allowClipboard(session.fromPartition(partition));
+
+  const view = new BrowserView({
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      partition,
+    },
+  });
+
+  views.set(game.id, view);
+  mainWindow?.addBrowserView(view);
+  view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  view.webContents.loadURL(game.url);
+  startDonePolling(game);
+  return view;
+}
+
+function setActiveGame(gameId: string): void {
+  const game = games.find((g) => g.id === gameId);
+  if (!game || !mainWindow) return;
+  activeGameId = gameId;
+  ensureView(game);
+  // Bring active view to front
+  const view = views.get(gameId)!;
+  mainWindow.setTopBrowserView(view);
+  layoutViews();
+  notifyShell();
+}
+
+function notifyShell(): void {
+  mainWindow?.webContents.send("shell:state", {
+    games,
+    dayState,
+    activeGameId,
+    windowMode,
+    allDone: games.every((g) => dayState.scores[g.id]?.shareText),
+  });
+}
+
+function captureShare(gameId: string, text: string, markDone = true): void {
+  const trimmed = text.trim();
+  if (!trimmed) return;
+  dayState = updateGameScore(dayState, gameId, {
+    shareText: trimmed,
+    done: markDone,
+    capturedAt: new Date().toISOString(),
+  });
+  notifyShell();
+
+  if (games.every((g) => dayState.scores[g.id]?.shareText)) {
+    mainWindow?.webContents.send("shell:all-done");
+  }
+}
+
+function startClipboardWatch(): void {
+  lastClipboard = readClipboardText();
+  if (clipboardTimer) clearInterval(clipboardTimer);
+  clipboardTimer = setInterval(() => {
+    const text = readClipboardText();
+    if (!text || text === lastClipboard) return;
+    lastClipboard = text;
+    const matched = matchAnyGame(text, games, activeGameId ?? undefined);
+    if (matched) {
+      captureShare(matched.id, text);
+    }
+  }, CLIPBOARD_POLL_MS);
+}
+
+const DONE_PROBE = `
+(() => {
+  const selectors = __SELECTORS__;
+  for (const sel of selectors) {
+    try {
+      const el = document.querySelector(sel);
+      if (el && el.offsetParent !== null) return true;
+      if (el) return true;
+    } catch (e) {}
+  }
+  // Heuristic: visible Share / Share result buttons
+  const buttons = Array.from(document.querySelectorAll("button"));
+  return buttons.some((b) => /^(share|share result|copied!?)$/i.test((b.textContent || "").trim()));
+})()
+`;
+
+function startDonePolling(game: GameConfig): void {
+  if (doneTimers.has(game.id)) return;
+  const timer = setInterval(async () => {
+    const view = views.get(game.id);
+    if (!view || view.webContents.isDestroyed()) return;
+    if (dayState.scores[game.id]?.done && dayState.scores[game.id]?.shareText) {
+      return;
+    }
+    try {
+      const selectors = JSON.stringify([
+        game.shareButtonSelector,
+        ...game.doneSelectors,
+      ]);
+      const code = DONE_PROBE.replace("__SELECTORS__", selectors);
+      const visible = await view.webContents.executeJavaScript(code, true);
+      if (visible) {
+        dayState = updateGameScore(dayState, game.id, { done: true });
+        notifyShell();
+      }
+    } catch {
+      // page may still be loading
+    }
+  }, DONE_POLL_MS);
+  doneTimers.set(game.id, timer);
+}
+
+function stopWatchers(): void {
+  if (clipboardTimer) clearInterval(clipboardTimer);
+  clipboardTimer = null;
+  for (const t of doneTimers.values()) clearInterval(t);
+  doneTimers.clear();
+}
+
+function registerIpc(): void {
+  ipcMain.handle("shell:get-state", () => ({
+    games,
+    dayState,
+    activeGameId,
+    windowMode,
+    allDone: games.every((g) => dayState.scores[g.id]?.shareText),
+  }));
+
+  ipcMain.handle("shell:select-tab", (_e, gameId: string) => {
+    setActiveGame(gameId);
+    return true;
+  });
+
+  ipcMain.handle("shell:window-minimize", () => {
+    mainWindow?.minimize();
+  });
+
+  ipcMain.handle("shell:window-toggle-mode", () => {
+    if (!mainWindow) return windowMode;
+    if (windowMode === "fullscreen") {
+      mainWindow.setFullScreen(false);
+      mainWindow.maximize();
+      windowMode = "maximized";
+    } else if (windowMode === "maximized") {
+      mainWindow.unmaximize();
+      windowMode = "windowed";
+    } else {
+      mainWindow.maximize();
+      windowMode = "maximized";
+    }
+    notifyShell();
+    return windowMode;
+  });
+
+  ipcMain.handle("shell:window-close", () => {
+    mainWindow?.close();
+  });
+
+  ipcMain.handle("shell:capture-clipboard", (_e, gameId?: string) => {
+    const text = readClipboardText();
+    const id = gameId || activeGameId;
+    if (!id) return { ok: false, reason: "no-active-game" };
+    const game = games.find((g) => g.id === id);
+    if (!game) return { ok: false, reason: "unknown-game" };
+    if (!text.trim()) return { ok: false, reason: "empty-clipboard" };
+    // Prefer pattern match, but allow manual capture of any text for the active game
+    if (
+      matchesGameClipboard(text, game) ||
+      !games.some((g) => matchesGameClipboard(text, g))
+    ) {
+      captureShare(id, text);
+      lastClipboard = text;
+      return { ok: true, text };
+    }
+    const other = matchAnyGame(text, games);
+    if (other) {
+      captureShare(other.id, text);
+      lastClipboard = text;
+      return { ok: true, text, assignedTo: other.id };
+    }
+    captureShare(id, text);
+    lastClipboard = text;
+    return { ok: true, text };
+  });
+
+  ipcMain.handle(
+    "shell:set-comment",
+    (_e, gameId: string, comment: string) => {
+      dayState = updateGameScore(dayState, gameId, { comment });
+      notifyShell();
+      return dayState;
+    }
+  );
+
+  ipcMain.handle(
+    "shell:set-share-text",
+    (_e, gameId: string, shareText: string) => {
+      captureShare(gameId, shareText);
+      return dayState;
+    }
+  );
+
+  ipcMain.handle("shell:copy-wrapup", (_e, payload: string) => {
+    clipboard.writeText(payload);
+    lastClipboard = payload;
+    dayState.wrapUpOpened = true;
+    saveDayState(dayState);
+    return true;
+  });
+
+  ipcMain.handle("shell:open-wrapup", () => {
+    dayState.wrapUpOpened = true;
+    saveDayState(dayState);
+    // Hide game views so dialog is clickable
+    for (const view of views.values()) {
+      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    }
+    notifyShell();
+    return dayState;
+  });
+
+  ipcMain.handle("shell:close-wrapup", () => {
+    layoutViews();
+    notifyShell();
+    return true;
+  });
+
+  ipcMain.handle("shell:reload-active", () => {
+    if (!activeGameId) return false;
+    views.get(activeGameId)?.webContents.reload();
+    return true;
+  });
+
+  ipcMain.handle("shell:click-share", async (_e, gameId?: string) => {
+    const id = gameId || activeGameId;
+    if (!id) return { ok: false };
+    const game = games.find((g) => g.id === id);
+    const view = views.get(id);
+    if (!game || !view) return { ok: false };
+    const selector = JSON.stringify(game.shareButtonSelector);
+    try {
+      const clicked = await view.webContents.executeJavaScript(
+        `(() => {
+          const el = document.querySelector(${selector});
+          if (el) { el.click(); return true; }
+          const buttons = Array.from(document.querySelectorAll("button"));
+          const b = buttons.find((x) => /^share/i.test((x.textContent || "").trim()));
+          if (b) { b.click(); return true; }
+          return false;
+        })()`,
+        true
+      );
+      return { ok: Boolean(clicked) };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  });
+}
+
+// WSL / WSLg: avoid flaky GPU init killing the window
+app.disableHardwareAcceleration();
+
+app.whenReady().then(() => {
+  // Allow clipboard writes from game pages without gesture where possible
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+    if (
+      permission === "clipboard-sanitized-write" ||
+      permission === "clipboard-read"
+    ) {
+      cb(true);
+      return;
+    }
+    cb(false);
+  });
+
+  games = loadGamesConfig();
+  dayState = loadDayState(games);
+  registerIpc();
+  createWindow();
+  startClipboardWatch();
+
+  // Lazy-load tabs: only open the first game until the user switches
+  mainWindow?.webContents.once("did-finish-load", () => {
+    if (games[0]) setActiveGame(games[0].id);
+    layoutViews();
+    notifyShell();
+  });
+});
+
+app.on("window-all-closed", () => {
+  stopWatchers();
+  if (process.platform !== "darwin") app.quit();
+});

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DLE Scores</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header id="chrome" class="chrome">
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <div class="chrome-actions">
+        <button type="button" id="btn-capture" class="tool-btn" title="Capture clipboard for this game">
+          Capture
+        </button>
+        <button type="button" id="btn-share-click" class="tool-btn" title="Click the game's Share button">
+          Share
+        </button>
+        <button type="button" id="btn-wrapup" class="tool-btn tool-btn--accent" title="Open wrap-up">
+          Wrap-up
+        </button>
+        <button type="button" id="btn-reload" class="tool-btn" title="Reload tab">↻</button>
+        <div class="win-controls">
+          <button type="button" id="btn-min" class="win-btn" title="Minimize" aria-label="Minimize">─</button>
+          <button type="button" id="btn-mode" class="win-btn" title="Windowed / maximized" aria-label="Toggle window mode">▢</button>
+          <button type="button" id="btn-close" class="win-btn win-btn--close" title="Close" aria-label="Close">✕</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="status" class="status" hidden></div>
+
+    <dialog id="wrapup" class="wrapup">
+      <form method="dialog" id="wrapup-form" class="wrapup-inner">
+        <header class="wrapup-header">
+          <h1>Today’s scores</h1>
+          <p class="wrapup-sub">Edit comments, then copy for WhatsApp.</p>
+        </header>
+        <div id="wrapup-list" class="wrapup-list"></div>
+        <footer class="wrapup-footer">
+          <button type="button" id="wrapup-cancel" class="tool-btn">Close</button>
+          <button type="button" id="wrapup-copy" class="tool-btn tool-btn--accent">Copy for WhatsApp</button>
+        </footer>
+        <p id="wrapup-toast" class="wrapup-toast" hidden>Copied</p>
+      </form>
+    </dialog>
+
+    <script src="renderer.js"></script>
+  </body>
+</html>

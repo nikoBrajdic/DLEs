@@ -1,0 +1,21 @@
+{
+  "name": "dle-score-app",
+  "version": "0.1.0",
+  "description": "Local Electron app to play daily DLE games and collect share scores for WhatsApp",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build": "tsc && node scripts/copy-static.js",
+    "start": "npm run build && node scripts/run-electron.js",
+    "dev": "npm run build && node scripts/run-electron.js",
+    "typecheck": "tsc --noEmit",
+    "electron": "node scripts/run-electron.js"
+  },
+  "keywords": ["electron", "dle", "daily-games"],
+  "author": "",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.18.6",
+    "electron": "^37.2.6",
+    "typescript": "^5.9.2"
+  }
+}
