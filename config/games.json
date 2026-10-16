@@ -53,15 +53,16 @@
       "name": "Size It Up",
       "url": "https://magnitudle.com/size-it-up",
       "preload": true,
-      "shareButtonSelector": "main section button, main button",
+      "shareButtonSelector": "main button.rounded-2xl.max-w-sm.min-h-12",
       "doneSelectors": [
-        "main section.w-full button"
+        "main p.text-6xl.font-black",
+        "main button.rounded-2xl.max-w-sm.min-h-12"
       ],
       "clipboardPatterns": [
         "Size It Up",
         "Overall Score \\d+"
       ],
-      "notes": "Preload. Sanitize drops URL."
+      "notes": "Preload. Done = final score (text-6xl), not any main button (help opens tutorial). Sanitize drops URL."
     },
     {
       "id": "topfive",

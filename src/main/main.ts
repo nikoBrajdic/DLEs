@@ -356,12 +356,24 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
     return Boolean(
       await view.webContents.executeJavaScript(
         `(() => {
+          const isShareLabel = (x) => {
+            const t = (x.textContent || "").replace(/\\s+/g, " ").trim();
+            return /^(share|share result|copied!?)$/i.test(t)
+              || /^share\\b/i.test(t);
+          };
+          // Prefer labeled Share buttons so broad CSS selectors cannot
+          // click help / how-to-play controls (Magnitudle tutorial bug).
+          const byText = Array.from(document.querySelectorAll("button")).find(isShareLabel);
+          if (byText) { byText.click(); return true; }
           const el = document.querySelector(${selector});
-          if (el) { el.click(); return true; }
-          const buttons = Array.from(document.querySelectorAll("button"));
-          const b = buttons.find((x) => /^(share|share result|copied!?)$/i.test((x.textContent || "").trim())
-            || /^share/i.test((x.textContent || "").trim()));
-          if (b) { b.click(); return true; }
+          if (el && isShareLabel(el)) { el.click(); return true; }
+          if (el && (/share/i.test(el.id || "") || /share/i.test(el.className || ""))) {
+            el.click(); return true;
+          }
+          // Last resort: only click selector if it looks share-related
+          if (el && (el.getAttribute("aria-label") || "").toLowerCase().includes("share")) {
+            el.click(); return true;
+          }
           return false;
         })()`,
         true
@@ -405,9 +417,12 @@ const DONE_PROBE = `
       if (el) return true;
     } catch (e) {}
   }
-  // Heuristic: visible Share / Share result buttons
+  // Heuristic: visible Share / Share result buttons (label text only)
   const buttons = Array.from(document.querySelectorAll("button"));
-  return buttons.some((b) => /^(share|share result|copied!?)$/i.test((b.textContent || "").trim()));
+  return buttons.some((b) => {
+    const t = (b.textContent || "").replace(/\\s+/g, " ").trim();
+    return /^(share|share result|copied!?)$/i.test(t);
+  });
 })()
 `;
 
@@ -421,10 +436,9 @@ function startDonePolling(game: GameConfig): void {
     if (!view || view.webContents.isDestroyed()) return;
     if (dayState.scores[game.id]?.shareText) return;
     try {
-      const selectors = JSON.stringify([
-        game.shareButtonSelector,
-        ...game.doneSelectors,
-      ]);
+      // Use doneSelectors only — shareButtonSelector can be too broad
+      // (e.g. Magnitudle "main button" matched the how-to-play control).
+      const selectors = JSON.stringify([...game.doneSelectors]);
       const code = DONE_PROBE.replace("__SELECTORS__", selectors);
       const visible = await view.webContents.executeJavaScript(code, true);
       if (visible) {
