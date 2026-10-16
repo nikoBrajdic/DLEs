@@ -13,7 +13,11 @@
     "dist:win": "npm run build && electron-builder --win portable --x64",
     "pack:win": "npm run build && electron-builder --win dir --x64"
   },
-  "keywords": ["electron", "dle", "daily-games"],
+  "keywords": [
+    "electron",
+    "dle",
+    "daily-games"
+  ],
   "author": "",
   "license": "MIT",
   "devDependencies": {
@@ -35,12 +39,22 @@
       "config/**/*",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "tools/chrome-dump",
+        "to": "chrome-dump",
+        "filter": ["**/*"]
+      }
+    ],
     "asar": true,
+    "npmRebuild": false,
     "win": {
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "DLE-Scores-${version}-portable.${ext}",

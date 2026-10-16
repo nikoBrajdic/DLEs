@@ -4,21 +4,23 @@
       "id": "centumth",
       "name": "Centumth",
       "url": "https://www.centumth.com/play",
-      "shareButtonSelector": "#root > div > main div.fixed.inset-0.z-50 button",
+      "preload": true,
+      "shareButtonSelector": "#root > div > main div.fixed.inset-0.z-50 button, div.fixed.inset-0.z-50 button",
       "doneSelectors": [
         "div.fixed.inset-0.z-50.flex.items-center.justify-center",
-        "button"
+        "div.fixed.inset-0.z-50"
       ],
       "clipboardPatterns": [
         "^Centumth .+\\n",
         "Total: \\d+/490"
       ],
-      "notes": "Share modal after 5 guesses. Clipboard: 'Centumth <date> - <topic>\\n<emoji ranks>\\nTotal: N/490\\n\\n<url>'"
+      "notes": "Preload. Auto-share on results modal. Sanitize drops date/topic/URL."
     },
     {
       "id": "majority",
       "name": "Majority",
       "url": "https://www.majoritygame.com/play",
+      "preload": true,
       "shareButtonSelector": "button.recap__share, .recap__stars button, .recap__main button.pill-btn",
       "doneSelectors": [
         ".recap__hero",
@@ -29,12 +31,13 @@
         "^Majority #\\d+",
         "\\d+/5 majorities"
       ],
-      "notes": "Recap after 5 questions. Clipboard: 'Majority #N\\n⭐/☆ row\\nK/5 majorities · P% crowd sync\\nhttps://www.majoritygame.com'"
+      "notes": "Preload. Auto-share on recap. Sanitize drops #N and URL."
     },
     {
       "id": "maptap",
       "name": "MapTap",
       "url": "https://maptap.gg/",
+      "preload": false,
       "shareButtonSelector": "#share-button",
       "doneSelectors": [
         "#share-button"
@@ -43,12 +46,13 @@
         "maptap\\.gg",
         "Final score: \\d+"
       ],
-      "notes": "Share button after daily rounds. Clipboard: 'www.maptap.gg Month Day e1 e2 e3 e4 e5 Final score: N'"
+      "notes": "Lazy — load on tab select (duration achievements). Auto-share when #share-button appears."
     },
     {
       "id": "magnitudle",
       "name": "Size It Up",
       "url": "https://magnitudle.com/size-it-up",
+      "preload": true,
       "shareButtonSelector": "main section button, main button",
       "doneSelectors": [
         "main section.w-full button"
@@ -57,12 +61,13 @@
         "Size It Up",
         "Overall Score \\d+"
       ],
-      "notes": "Share after 5 rounds. Clipboard: 'Size It Up\\nOverall Score N\\n\\n🟥/⬜ bars per round\\nhttps://magnitudle.com/size-it-up'"
+      "notes": "Preload. Sanitize drops URL."
     },
     {
       "id": "topfive",
       "name": "Top 5",
       "url": "https://topfivetrivia.com/?utm_medium=share",
+      "preload": true,
       "shareButtonSelector": "div.fixed.inset-0 button.py-3.px-12, div.fixed.inset-0 button",
       "doneSelectors": [
         "div.fixed.inset-0.bg-black.bg-opacity-50",
@@ -72,12 +77,13 @@
         "^Top 5 .+ \\(#\\d+\\)",
         "Top 5 "
       ],
-      "notes": "Results modal. Clipboard: 'Top 5 <category> (#N)\\n<emoji lives grid>[\\nurl]'. Desktop copies; mobile may use navigator.share."
+      "notes": "Preload. Sanitize drops category, (#N), URL."
     },
     {
       "id": "trivmount",
       "name": "Trivmount",
       "url": "https://www.trivmount.com/play",
+      "preload": true,
       "shareButtonSelector": "div.result__actions button.pbtn.pbtn--primary, button.pbtn.pbtn--primary",
       "doneSelectors": [
         ".result",
@@ -88,7 +94,7 @@
         "^Trivmount #\\d+",
         "SUMMIT|Trivmount #"
       ],
-      "notes": "Result screen after climb ends. Clipboard: 'Trivmount #N ⛰️ SUMMIT|K/12\\n🟧🟥⬛ row\\nhttps://trivmount.com'"
+      "notes": "Preload. Sanitize drops #N and URL."
     }
   ]
 }

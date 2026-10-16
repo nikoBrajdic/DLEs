@@ -20,6 +20,13 @@ import {
   matchesGameClipboard,
   readClipboardText,
 } from "./clipboard-watch";
+import { sanitizeShare } from "./share-format";
+import {
+  importIdentityForGame,
+  injectLocalStorage,
+  readChromeLocalStorage,
+  runChromeCookieDump,
+} from "./chrome-identity";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
 
 function bootLog(msg: string): void {
@@ -37,8 +44,9 @@ function bootLog(msg: string): void {
 }
 
 const TAB_BAR_HEIGHT = 48;
-const CLIPBOARD_POLL_MS = 900;
-const DONE_POLL_MS = 2500;
+const CLIPBOARD_POLL_MS = 700;
+const DONE_POLL_MS = 1800;
+const AUTO_SHARE_COOLDOWN_MS = 8000;
 
 /** Match Chrome/Firefox “100%” — respect OS DPI, do not override device scale. */
 function applyBrowserZoom(wc: Electron.WebContents): void {
@@ -59,6 +67,10 @@ const views = new Map<string, BrowserView>();
 let lastClipboard = "";
 let clipboardTimer: NodeJS.Timeout | null = null;
 let doneTimers = new Map<string, NodeJS.Timeout>();
+/** Prevents hammering Share after a finish is detected. */
+const autoShareAt = new Map<string, number>();
+const identityImported = new Set<string>();
+const localStorageInjected = new Set<string>();
 
 function rendererHtml(): string {
   return path.join(__dirname, "..", "renderer", "index.html");
@@ -177,12 +189,27 @@ function allowClipboard(ses: Electron.Session): void {
   });
 }
 
+function shouldPreload(game: GameConfig): boolean {
+  return game.preload !== false;
+}
+
+async function prepareIdentity(game: GameConfig, partition: string): Promise<void> {
+  if (identityImported.has(game.id)) return;
+  identityImported.add(game.id);
+  try {
+    await importIdentityForGame(partition, game.url, bootLog);
+  } catch (err) {
+    bootLog(`identity import failed ${game.id}: ${err}`);
+  }
+}
+
 function ensureView(game: GameConfig): BrowserView {
   const existing = views.get(game.id);
   if (existing) return existing;
 
   const partition = `persist:game-${game.id}`;
   allowClipboard(session.fromPartition(partition));
+  void prepareIdentity(game, partition);
 
   const view = new BrowserView({
     webPreferences: {
@@ -191,7 +218,8 @@ function ensureView(game: GameConfig): BrowserView {
       sandbox: true,
       partition,
       zoomFactor: 1,
-      backgroundThrottling: true,
+      // Keep preloaded background tabs warm so finish detection still runs
+      backgroundThrottling: !shouldPreload(game),
     },
   });
 
@@ -200,6 +228,24 @@ function ensureView(game: GameConfig): BrowserView {
   applyBrowserZoom(view.webContents);
   view.webContents.on("did-finish-load", () => {
     applyBrowserZoom(view.webContents);
+    if (localStorageInjected.has(game.id)) return;
+    localStorageInjected.add(game.id);
+    void (async () => {
+      try {
+        const origin = new URL(game.url).origin;
+        const ls = await readChromeLocalStorage(origin);
+        if (Object.keys(ls).length) {
+          const n = await injectLocalStorage(
+            (code, ug) => view.webContents.executeJavaScript(code, ug),
+            ls
+          );
+          bootLog(`localStorage injected ${game.id}: ${n} keys`);
+          if (n > 0) view.webContents.reload();
+        }
+      } catch (err) {
+        bootLog(`localStorage inject ${game.id}: ${err}`);
+      }
+    })();
   });
   view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   view.webContents.setUserAgent(
@@ -236,12 +282,21 @@ function notifyShell(): void {
 function captureShare(gameId: string, text: string, markDone = true): void {
   const trimmed = text.trim();
   if (!trimmed) return;
+  const cleaned = sanitizeShare(gameId, trimmed);
   dayState = updateGameScore(dayState, gameId, {
-    shareText: trimmed,
+    shareText: cleaned,
     done: markDone,
     capturedAt: new Date().toISOString(),
   });
+  // Keep system clipboard aligned with the sanitized form for quick paste
+  try {
+    clipboard.writeText(cleaned);
+    lastClipboard = cleaned;
+  } catch {
+    lastClipboard = cleaned;
+  }
   notifyShell();
+  bootLog(`captured ${gameId}: ${cleaned.split("\n")[0]}…`);
 
   if (games.every((g) => dayState.scores[g.id]?.shareText)) {
     mainWindow?.webContents.send("shell:all-done");
@@ -260,6 +315,53 @@ function startClipboardWatch(): void {
       captureShare(matched.id, text);
     }
   }, CLIPBOARD_POLL_MS);
+}
+
+async function clickShareButton(game: GameConfig): Promise<boolean> {
+  const view = views.get(game.id);
+  if (!view || view.webContents.isDestroyed()) return false;
+  const selector = JSON.stringify(game.shareButtonSelector);
+  try {
+    return Boolean(
+      await view.webContents.executeJavaScript(
+        `(() => {
+          const el = document.querySelector(${selector});
+          if (el) { el.click(); return true; }
+          const buttons = Array.from(document.querySelectorAll("button"));
+          const b = buttons.find((x) => /^(share|share result|copied!?)$/i.test((x.textContent || "").trim())
+            || /^share/i.test((x.textContent || "").trim()));
+          if (b) { b.click(); return true; }
+          return false;
+        })()`,
+        true
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function autoShareIfNeeded(game: GameConfig): Promise<void> {
+  if (dayState.scores[game.id]?.shareText) return;
+  const last = autoShareAt.get(game.id) ?? 0;
+  if (Date.now() - last < AUTO_SHARE_COOLDOWN_MS) return;
+  autoShareAt.set(game.id, Date.now());
+  bootLog(`auto-share attempt ${game.id}`);
+  const clicked = await clickShareButton(game);
+  if (!clicked) {
+    bootLog(`auto-share: button not found ${game.id}`);
+    return;
+  }
+  // Wait briefly for the game to write the clipboard, then capture
+  for (let i = 0; i < 8; i++) {
+    await new Promise((r) => setTimeout(r, 350));
+    const text = readClipboardText();
+    if (text && text !== lastClipboard && matchesGameClipboard(text, game)) {
+      captureShare(game.id, text);
+      return;
+    }
+  }
+  bootLog(`auto-share: clipboard not updated yet for ${game.id}`);
 }
 
 const DONE_PROBE = `
@@ -281,13 +383,12 @@ const DONE_PROBE = `
 function startDonePolling(game: GameConfig): void {
   if (doneTimers.has(game.id)) return;
   const timer = setInterval(async () => {
-    // Only probe the active tab — avoids lag from JS injection into hidden games
-    if (game.id !== activeGameId) return;
+    // MapTap (no preload): only watch while its tab is active (duration achievements).
+    // Preloaded games: watch in background so finish → auto-share without switching tabs.
+    if (!shouldPreload(game) && game.id !== activeGameId) return;
     const view = views.get(game.id);
     if (!view || view.webContents.isDestroyed()) return;
-    if (dayState.scores[game.id]?.done && dayState.scores[game.id]?.shareText) {
-      return;
-    }
+    if (dayState.scores[game.id]?.shareText) return;
     try {
       const selectors = JSON.stringify([
         game.shareButtonSelector,
@@ -296,8 +397,10 @@ function startDonePolling(game: GameConfig): void {
       const code = DONE_PROBE.replace("__SELECTORS__", selectors);
       const visible = await view.webContents.executeJavaScript(code, true);
       if (visible) {
+        const already = dayState.scores[game.id]?.done;
         dayState = updateGameScore(dayState, game.id, { done: true });
-        notifyShell();
+        if (!already) notifyShell();
+        void autoShareIfNeeded(game);
       }
     } catch {
       // page may still be loading
@@ -431,25 +534,19 @@ function registerIpc(): void {
     const id = gameId || activeGameId;
     if (!id) return { ok: false };
     const game = games.find((g) => g.id === id);
-    const view = views.get(id);
-    if (!game || !view) return { ok: false };
-    const selector = JSON.stringify(game.shareButtonSelector);
-    try {
-      const clicked = await view.webContents.executeJavaScript(
-        `(() => {
-          const el = document.querySelector(${selector});
-          if (el) { el.click(); return true; }
-          const buttons = Array.from(document.querySelectorAll("button"));
-          const b = buttons.find((x) => /^share/i.test((x.textContent || "").trim()));
-          if (b) { b.click(); return true; }
-          return false;
-        })()`,
-        true
-      );
-      return { ok: Boolean(clicked) };
-    } catch (err) {
-      return { ok: false, error: String(err) };
+    if (!game) return { ok: false };
+    autoShareAt.delete(id);
+    await autoShareIfNeeded(game);
+    return { ok: Boolean(dayState.scores[id]?.shareText) };
+  });
+
+  ipcMain.handle("shell:reimport-identity", async () => {
+    identityImported.clear();
+    for (const g of games) {
+      if (!views.has(g.id)) continue;
+      await prepareIdentity(g, `persist:game-${g.id}`);
     }
+    return true;
   });
 }
 
@@ -500,18 +597,36 @@ if (!gotLock) {
     });
 
     try {
+      // Close Chrome first if dump fails (Cookies DB lock). System Node, not Electron.
+      runChromeCookieDump(bootLog);
       games = loadGamesConfig();
       dayState = loadDayState(games);
       registerIpc();
       createWindow();
       startClipboardWatch();
 
-      // Lazy-load tabs: only open the first game until the user switches
+      // Preload all games except MapTap (duration achievements → load on tab select)
       mainWindow?.webContents.once("did-finish-load", () => {
         bootLog("shell did-finish-load");
-        if (games[0]) setActiveGame(games[0].id);
+        const first =
+          games.find((g) => shouldPreload(g)) ?? games[0];
+        if (first) setActiveGame(first.id);
+        for (const g of games) {
+          if (shouldPreload(g) && g.id !== first?.id) {
+            ensureView(g);
+          }
+        }
         layoutViews();
         notifyShell();
+        bootLog(
+          `preloaded: ${games
+            .filter(shouldPreload)
+            .map((g) => g.id)
+            .join(", ")}; lazy: ${games
+            .filter((g) => !shouldPreload(g))
+            .map((g) => g.id)
+            .join(", ") || "none"}`
+        );
       });
     } catch (err) {
       bootLog(`startup failure: ${(err as Error)?.stack || err}`);

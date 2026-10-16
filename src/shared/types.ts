@@ -2,6 +2,8 @@ export interface GameConfig {
   id: string;
   name: string;
   url: string;
+  /** When false, wait until the tab is selected before loading (MapTap). Default true. */
+  preload?: boolean;
   shareButtonSelector: string;
   doneSelectors: string[];
   clipboardPatterns: string[];

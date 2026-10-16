@@ -1,0 +1,8 @@
+{
+  "name": "dle-chrome-dump",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "chrome-cookies-secure": "^2.1.1"
+  }
+}
