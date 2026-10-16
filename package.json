@@ -6,9 +6,12 @@
   "scripts": {
     "build": "tsc && node scripts/copy-static.js",
     "start": "npm run build && node scripts/run-electron.js",
+    "start:win": "npm run build && electron .",
     "dev": "npm run build && node scripts/run-electron.js",
     "typecheck": "tsc --noEmit",
-    "electron": "node scripts/run-electron.js"
+    "electron": "node scripts/run-electron.js",
+    "dist:win": "npm run build && electron-builder --win portable --x64",
+    "pack:win": "npm run build && electron-builder --win dir --x64"
   },
   "keywords": ["electron", "dle", "daily-games"],
   "author": "",
@@ -16,6 +19,35 @@
   "devDependencies": {
     "@types/node": "^22.18.6",
     "electron": "^37.2.6",
+    "electron-builder": "^26.0.12",
     "typescript": "^5.9.2"
+  },
+  "build": {
+    "appId": "local.dle.scoreapp",
+    "productName": "DLE Scores",
+    "copyright": "Copyright © DLE",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "config/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "DLE-Scores-${version}-portable.${ext}",
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "DLE-Scores-${version}-portable.${ext}"
+    }
   }
 }

@@ -21,8 +21,18 @@ import {
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
 
 const TAB_BAR_HEIGHT = 48;
-const CLIPBOARD_POLL_MS = 700;
-const DONE_POLL_MS = 1500;
+const CLIPBOARD_POLL_MS = 900;
+const DONE_POLL_MS = 2500;
+
+/** Match Chrome/Firefox “100%” — respect OS DPI, do not override device scale. */
+function applyBrowserZoom(wc: Electron.WebContents): void {
+  try {
+    wc.setZoomFactor(1);
+    wc.setVisualZoomLevelLimits(1, 1);
+  } catch {
+    // older Chromium builds may not support visual zoom limits
+  }
+}
 
 let mainWindow: BrowserWindow | null = null;
 let games: GameConfig[] = [];
@@ -46,15 +56,20 @@ function createWindow(): void {
     frame: false,
     autoHideMenuBar: true,
     backgroundColor: "#1a1d23",
+    // Use native titlebar DPI / scaling like Chrome
+    paintWhenInitiallyHidden: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      zoomFactor: 1,
+      backgroundThrottling: true,
     },
   });
 
   mainWindow.loadFile(rendererHtml());
+  applyBrowserZoom(mainWindow.webContents);
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.maximize();
@@ -138,12 +153,24 @@ function ensureView(game: GameConfig): BrowserView {
       nodeIntegration: false,
       sandbox: true,
       partition,
+      zoomFactor: 1,
+      backgroundThrottling: true,
+      // Same Chromium defaults as a normal browser tab
+      plugins: true,
     },
   });
 
   views.set(game.id, view);
   mainWindow?.addBrowserView(view);
+  applyBrowserZoom(view.webContents);
+  view.webContents.on("did-finish-load", () => {
+    applyBrowserZoom(view.webContents);
+  });
   view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  view.webContents.setUserAgent(
+    // Stay close to stock Chrome desktop UA so sites serve the same layout
+    view.webContents.getUserAgent().replace(/Electron\/[\d.]+ /, "")
+  );
   view.webContents.loadURL(game.url);
   startDonePolling(game);
   return view;
@@ -219,6 +246,8 @@ const DONE_PROBE = `
 function startDonePolling(game: GameConfig): void {
   if (doneTimers.has(game.id)) return;
   const timer = setInterval(async () => {
+    // Only probe the active tab — avoids lag from JS injection into hidden games
+    if (game.id !== activeGameId) return;
     const view = views.get(game.id);
     if (!view || view.webContents.isDestroyed()) return;
     if (dayState.scores[game.id]?.done && dayState.scores[game.id]?.shareText) {
@@ -389,8 +418,14 @@ function registerIpc(): void {
   });
 }
 
-// WSL / WSLg: avoid flaky GPU init killing the window
-app.disableHardwareAcceleration();
+// Only disable GPU under Linux/WSLg (software path is what made the shell laggy).
+// Native Windows builds keep hardware acceleration — same Chromium path as Chrome.
+if (process.platform === "linux") {
+  app.disableHardwareAcceleration();
+}
+
+// Do NOT force device-scale-factor: on Windows 150% DPI that would shrink pages
+// vs Chrome at 100%. Leave DPI to the OS so BrowserViews match a normal browser.
 
 app.whenReady().then(() => {
   // Allow clipboard writes from game pages without gesture where possible

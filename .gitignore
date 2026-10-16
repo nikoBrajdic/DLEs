@@ -6,3 +6,5 @@ dist/
 out/
 release/
 *.tsbuildinfo
+*.exe
+*.blockmap

@@ -7,31 +7,48 @@ Local Electron (Chromium) app for playing today’s DLE-type games in tabs, capt
 - Linux (WSL2 + WSLg on Windows is fine) with a display (`DISPLAY` set)
 - Node.js 20+ (a local Node under `~/.local/node` works)
 
-## Run
+## Run (recommended: native Windows)
+
+Running Electron **inside WSL/WSLg** is laggy (software GPU) and DPI often looks unlike Chrome at 100%. Prefer the Windows build:
+
+```bat
+cd /d C:\Users\brajd\repos\dle
+npm install
+npm run start:win
+```
+
+Or double-click the portable exe after packaging:
+
+```bat
+cd /d C:\Users\brajd\repos\dle
+npm install
+npm run dist:win
+```
+
+Output: `release\DLE-Scores-0.1.0-portable.exe`
+
+From WSL, sync sources to that Windows folder first:
 
 ```bash
-export PATH="$HOME/.local/node/bin:$PATH"   # if using the local Node install
+export PATH="$HOME/.local/node/bin:$PATH"
+cd ~/repos/dle
+node scripts/sync-to-windows.js
+```
+
+### Run inside WSL (dev only)
+
+```bash
+export PATH="$HOME/.local/node/bin:$PATH"
 cd ~/repos/dle
 npm install
 npm start
 ```
 
-`npm start` compiles TypeScript, copies static assets, then launches Electron via `scripts/run-electron.js`.
+Expect poorer performance and possible zoom/DPI mismatch vs Chrome. Games still load in Chromium `BrowserView`s (same engine as Chrome tabs / iframes).
 
 ### WSL / missing Chromium libs
 
-If Electron fails with `libnspr4.so: cannot open shared object file` and you cannot `sudo apt install`, download and extract the libs into a user prefix (once):
-
-```bash
-mkdir -p ~/.local/electron-libs/{debs,root}
-cd ~/.local/electron-libs/debs
-apt-get download libnspr4 libnss3 libasound2t64
-dpkg-deb -x libnspr4_*.deb ../root
-dpkg-deb -x libnss3_*.deb ../root
-dpkg-deb -x libasound2t64_*.deb ../root
-```
-
-`npm start` prepends `~/.local/electron-libs/root/...` to `LD_LIBRARY_PATH` automatically. Prefer `sudo apt install libnss3 libnspr4 libasound2t64` when you have admin rights.
+If Linux Electron fails with `libnspr4.so: cannot open shared object file` and you cannot `sudo apt install`, extract libs into `~/.local/electron-libs/root` (see prior notes) or install `libnss3 libnspr4 libasound2t64`.
 
 ## Features
 
