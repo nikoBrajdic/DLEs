@@ -64,21 +64,13 @@ If Linux Electron fails with `libnspr4.so: cannot open shared object file` and y
 - **Wrap-up** dialog: each score + optional comment → **Copy for WhatsApp**
 - Persistence: `scores/YYYY-MM-DD.json` under Electron `userData`
 
-## Manual cookies (streaks / identity)
+## Manual cookies & localStorage (streaks / identity)
 
-Automatic Chrome import often fails (App-Bound Encryption). You can supply cookies yourself:
+Automatic Chrome import often fails (App-Bound Encryption). Step-by-step:
 
-1. In the app, click **Cookies**, paste an export, **Import & reload**.
-2. Or drop a file at `%APPDATA%\dle-score-app\manual-cookies.json` (see `config/manual-cookies.example.json`).
+→ **[IMPORT-BROWSER-IDENTITY.md](IMPORT-BROWSER-IDENTITY.md)** (also in the Project store as `docs/import-browser-identity.md`)
 
-Accepted formats:
-
-- App `byUrl` JSON (example above)
-- EditThisCookie / Cookie-Editor JSON array
-- Netscape `cookies.txt`
-- Domain → header string map, e.g. `{ "maptap.gg": "a=1; b=2" }`
-
-**Note:** many games also store streaks in **localStorage**. Cookies alone may not restore everything; after you play once inside DLE Scores, the app’s own profile keeps state.
+Short version: in the app open **Cookies**, paste cookie JSON and/or localStorage JSON, **Import & reload**. Or drop files at `%APPDATA%\dle-score-app\manual-cookies.json` and `manual-localstorage.json`.
 
 ## Add / remove games
 

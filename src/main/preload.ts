@@ -23,6 +23,9 @@ const api = {
   cookiesStatus: () => ipcRenderer.invoke("shell:cookies-status"),
   importCookiesText: (raw: string) =>
     ipcRenderer.invoke("shell:import-cookies-text", raw),
+  importLocalStorageText: (raw: string) =>
+    ipcRenderer.invoke("shell:import-localstorage-text", raw),
+  localStorageStatus: () => ipcRenderer.invoke("shell:localstorage-status"),
   openCookiesDialog: () => ipcRenderer.invoke("shell:open-cookies-dialog"),
   closeCookiesDialog: () => ipcRenderer.invoke("shell:close-cookies-dialog"),
   reimportIdentity: () => ipcRenderer.invoke("shell:reimport-identity"),

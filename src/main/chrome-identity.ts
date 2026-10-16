@@ -57,6 +57,145 @@ export function manualCookiesPath(): string {
   return path.join(app.getPath("userData"), "manual-cookies.json");
 }
 
+export function manualLocalStoragePath(): string {
+  return path.join(app.getPath("userData"), "manual-localstorage.json");
+}
+
+/** origin → key/value map */
+export type LocalStorageDump = Record<string, Record<string, string>>;
+
+export function parseLocalStorageInput(raw: string): {
+  ok: boolean;
+  dump: LocalStorageDump;
+  errors: string[];
+} {
+  const text = raw.replace(/^\uFEFF/, "").trim();
+  if (!text) return { ok: false, dump: {}, errors: ["empty input"] };
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { ok: false, dump: {}, errors: ["Not valid JSON"] };
+  }
+
+  const dump: LocalStorageDump = {};
+
+  const add = (origin: string, map: unknown) => {
+    if (!origin || !map || typeof map !== "object" || Array.isArray(map)) return;
+    const host = origin.replace(/\/$/, "");
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(map as Record<string, unknown>)) {
+      if (v == null) continue;
+      clean[k] = typeof v === "string" ? v : JSON.stringify(v);
+    }
+    if (Object.keys(clean).length) dump[host] = { ...(dump[host] || {}), ...clean };
+  };
+
+  // Single console export: { origin, localStorage }
+  if (
+    data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    "localStorage" in (data as object) &&
+    "origin" in (data as object)
+  ) {
+    const row = data as { origin: string; localStorage: unknown };
+    add(String(row.origin), row.localStorage);
+  } else if (Array.isArray(data)) {
+    for (const row of data) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as { origin?: string; localStorage?: unknown };
+      if (r.origin && r.localStorage) add(String(r.origin), r.localStorage);
+    }
+  } else if (data && typeof data === "object") {
+    // Map of origin → object
+    for (const [origin, map] of Object.entries(data as Record<string, unknown>)) {
+      if (origin === "origin" || origin === "localStorage") continue;
+      add(origin, map);
+    }
+  }
+
+  const errors: string[] = [];
+  if (!Object.keys(dump).length) {
+    errors.push("No localStorage entries parsed");
+    return { ok: false, dump, errors };
+  }
+  return { ok: true, dump, errors };
+}
+
+export function saveLocalStorageDump(dump: LocalStorageDump): string {
+  const file = manualLocalStoragePath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(dump, null, 2), "utf8");
+  return file;
+}
+
+export function loadLocalStorageDump(): LocalStorageDump {
+  const file = manualLocalStoragePath();
+  if (!fs.existsSync(file)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8")) as LocalStorageDump;
+  } catch {
+    return {};
+  }
+}
+
+export function ingestManualLocalStorageText(raw: string): {
+  ok: boolean;
+  file: string;
+  originCount: number;
+  keyCount: number;
+  errors: string[];
+} {
+  const parsed = parseLocalStorageInput(raw);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      file: "",
+      originCount: 0,
+      keyCount: 0,
+      errors: parsed.errors,
+    };
+  }
+  // Merge with existing dump
+  const existing = loadLocalStorageDump();
+  const merged: LocalStorageDump = { ...existing };
+  for (const [origin, map] of Object.entries(parsed.dump)) {
+    merged[origin] = { ...(merged[origin] || {}), ...map };
+  }
+  const file = saveLocalStorageDump(merged);
+  const keyCount = Object.values(merged).reduce((n, m) => n + Object.keys(m).length, 0);
+  return {
+    ok: true,
+    file,
+    originCount: Object.keys(merged).length,
+    keyCount,
+    errors: [],
+  };
+}
+
+export function localStorageForOrigin(origin: string): Record<string, string> {
+  const dump = loadLocalStorageDump();
+  const want = origin.replace(/\/$/, "");
+  if (dump[want]) return dump[want];
+  // fuzzy: match by hostname
+  let host = "";
+  try {
+    host = new URL(want).hostname.replace(/^www\./, "");
+  } catch {
+    host = want;
+  }
+  for (const [o, map] of Object.entries(dump)) {
+    try {
+      const h = new URL(o).hostname.replace(/^www\./, "");
+      if (h === host) return map;
+    } catch {
+      if (o.includes(host)) return map;
+    }
+  }
+  return {};
+}
+
 function findPython(): string | null {
   if (process.platform === "win32") {
     const candidates = [
@@ -454,16 +593,31 @@ export function ingestManualCookieText(raw: string): {
 }
 
 export async function readChromeLocalStorage(
-  _origin: string
+  origin: string
 ): Promise<Record<string, string>> {
-  return {};
+  return localStorageForOrigin(origin);
 }
 
 export async function injectLocalStorage(
-  _executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>,
-  _entries: Record<string, string>
+  executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>,
+  entries: Record<string, string>
 ): Promise<number> {
-  return 0;
+  if (!entries || !Object.keys(entries).length) return 0;
+  const payload = JSON.stringify(entries);
+  const code = `(() => {
+    const data = ${payload};
+    let n = 0;
+    for (const [k, v] of Object.entries(data)) {
+      try { localStorage.setItem(k, String(v)); n++; } catch (e) {}
+    }
+    return n;
+  })()`;
+  try {
+    const n = (await executeJavaScript(code, true)) as number;
+    return n || 0;
+  } catch {
+    return 0;
+  }
 }
 
 export function chromeUserDataHint(): string {

@@ -25,8 +25,10 @@ import {
   exampleManualCookieJson,
   importIdentityForGame,
   ingestManualCookieText,
+  ingestManualLocalStorageText,
   injectLocalStorage,
   loadBestCookieDump,
+  loadLocalStorageDump,
   readChromeLocalStorage,
   runChromeCookieDump,
 } from "./chrome-identity";
@@ -212,14 +214,13 @@ async function prepareIdentity(
 
 async function reimportAllIdentity(): Promise<{ total: number }> {
   identityImported.clear();
+  localStorageInjected.clear();
   let total = 0;
   for (const g of games) {
     const partition = `persist:game-${g.id}`;
-    // Ensure session exists even if tab not loaded yet
     const result = await importIdentityForGame(partition, g.url, bootLog);
     total += result.cookiesSet;
     identityImported.add(g.id);
-    // Reload open views so sites pick up cookies
     const view = views.get(g.id);
     if (view && !view.webContents.isDestroyed()) {
       view.webContents.reload();
@@ -260,19 +261,18 @@ function ensureView(game: GameConfig): BrowserView {
   view.webContents.on("did-finish-load", () => {
     applyBrowserZoom(view.webContents);
     if (localStorageInjected.has(game.id)) return;
-    localStorageInjected.add(game.id);
     void (async () => {
       try {
         const origin = new URL(game.url).origin;
         const ls = await readChromeLocalStorage(origin);
-        if (Object.keys(ls).length) {
-          const n = await injectLocalStorage(
-            (code, ug) => view.webContents.executeJavaScript(code, ug),
-            ls
-          );
-          bootLog(`localStorage injected ${game.id}: ${n} keys`);
-          if (n > 0) view.webContents.reload();
-        }
+        if (!Object.keys(ls).length) return;
+        localStorageInjected.add(game.id);
+        const n = await injectLocalStorage(
+          (code, ug) => view.webContents.executeJavaScript(code, ug),
+          ls
+        );
+        bootLog(`localStorage injected ${game.id}: ${n} keys`);
+        if (n > 0) view.webContents.reload();
       } catch (err) {
         bootLog(`localStorage inject ${game.id}: ${err}`);
       }
@@ -595,6 +595,25 @@ function registerIpc(): void {
     if (!parsed.ok) return parsed;
     const applied = await reimportAllIdentity();
     return { ...parsed, appliedCookies: applied.total };
+  });
+
+  ipcMain.handle("shell:import-localstorage-text", async (_e, raw: string) => {
+    const parsed = ingestManualLocalStorageText(raw);
+    if (!parsed.ok) return parsed;
+    localStorageInjected.clear();
+    for (const g of games) {
+      const view = views.get(g.id);
+      if (!view || view.webContents.isDestroyed()) continue;
+      view.webContents.reload();
+    }
+    return parsed;
+  });
+
+  ipcMain.handle("shell:localstorage-status", () => {
+    const dump = loadLocalStorageDump();
+    const origins = Object.keys(dump);
+    const keyCount = origins.reduce((n, o) => n + Object.keys(dump[o] || {}).length, 0);
+    return { originCount: origins.length, keyCount, origins };
   });
 
   ipcMain.handle("shell:open-cookies-dialog", () => {

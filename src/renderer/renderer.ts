@@ -61,6 +61,17 @@ interface DleApi {
     errors?: string[];
     appliedCookies?: number;
   }>;
+  importLocalStorageText: (raw: string) => Promise<{
+    ok: boolean;
+    originCount?: number;
+    keyCount?: number;
+    errors?: string[];
+  }>;
+  localStorageStatus: () => Promise<{
+    originCount: number;
+    keyCount: number;
+    origins: string[];
+  }>;
   openCookiesDialog: () => Promise<boolean>;
   closeCookiesDialog: () => Promise<boolean>;
   reimportIdentity: () => Promise<{ total: number }>;
@@ -82,6 +93,9 @@ const wrapupList = document.getElementById("wrapup-list")!;
 const wrapupToast = document.getElementById("wrapup-toast")!;
 const cookiesEl = document.getElementById("cookies") as HTMLDialogElement;
 const cookiesInput = document.getElementById("cookies-input") as HTMLTextAreaElement;
+const localStorageInput = document.getElementById(
+  "localstorage-input"
+) as HTMLTextAreaElement;
 const cookiesStatusEl = document.getElementById("cookies-status")!;
 const modeBtn = document.getElementById("btn-mode")!;
 
@@ -206,10 +220,14 @@ async function openWrapup(): Promise<void> {
 
 async function refreshCookiesStatus(): Promise<void> {
   const s = await api().cookiesStatus();
-  cookiesStatusEl.textContent = s.hasDump
-    ? `Loaded: ${s.cookieCount} cookies across ${s.origins.length} origins` +
-      (s.source ? ` (${s.source})` : "")
-    : "No cookies on disk yet.";
+  const ls = await api().localStorageStatus();
+  const cookiePart = s.hasDump
+    ? `${s.cookieCount} cookies / ${s.origins.length} origins`
+    : "no cookies";
+  const lsPart = ls.keyCount
+    ? `${ls.keyCount} localStorage keys / ${ls.originCount} origins`
+    : "no localStorage";
+  cookiesStatusEl.textContent = `On disk: ${cookiePart}; ${lsPart}`;
 }
 
 async function openCookies(): Promise<void> {
@@ -254,15 +272,30 @@ function wireUi(): void {
     cookiesInput.value = await api().cookiesExample();
   });
   document.getElementById("cookies-import")!.addEventListener("click", async () => {
-    const res = await api().importCookiesText(cookiesInput.value);
-    if (!res.ok) {
-      showStatus(res.errors?.join("; ") || "Import failed");
+    const cookieRaw = cookiesInput.value.trim();
+    const lsRaw = localStorageInput.value.trim();
+    if (!cookieRaw && !lsRaw) {
+      showStatus("Paste cookies and/or localStorage JSON first");
       return;
     }
-    showStatus(
-      `Imported ${res.cookieCount} cookies` +
-        (res.appliedCookies != null ? ` (applied ${res.appliedCookies})` : "")
-    );
+    const parts: string[] = [];
+    if (cookieRaw) {
+      const res = await api().importCookiesText(cookieRaw);
+      if (!res.ok) {
+        showStatus(res.errors?.join("; ") || "Cookie import failed");
+        return;
+      }
+      parts.push(`${res.cookieCount} cookies`);
+    }
+    if (lsRaw) {
+      const res = await api().importLocalStorageText(lsRaw);
+      if (!res.ok) {
+        showStatus(res.errors?.join("; ") || "localStorage import failed");
+        return;
+      }
+      parts.push(`${res.keyCount} LS keys`);
+    }
+    showStatus(`Imported ${parts.join(" + ")}`);
     await refreshCookiesStatus();
     cookiesEl.close();
     await api().closeCookiesDialog();

@@ -52,27 +52,34 @@
       </form>
     </dialog>
 
-    <dialog id="cookies" class="wrapup">
+    <dialog id="cookies" class="wrapup wrapup--wide">
       <form method="dialog" class="wrapup-inner" id="cookies-form">
         <header class="wrapup-header">
-          <h1>Import cookies</h1>
+          <h1>Import identity</h1>
           <p class="wrapup-sub">
-            Paste EditThisCookie / Cookie-Editor JSON, Netscape cookies.txt, a
-            <code>byUrl</code> dump, or a domain → <code>name=value; …</code> map.
-            Saved under <code>%APPDATA%\dle-score-app\manual-cookies.json</code>.
+            Paste cookies and/or localStorage exports from Chrome. Guide:
+            <code>docs/import-browser-identity.md</code>
           </p>
           <p id="cookies-status" class="wrapup-sub"></p>
         </header>
         <div class="wrapup-list">
+          <label class="field-label" for="cookies-input">Cookies JSON</label>
           <textarea
             id="cookies-input"
             class="cookies-input"
             spellcheck="false"
             placeholder='[{"domain":".maptap.gg","name":"…","value":"…","path":"/","secure":true}]'
           ></textarea>
+          <label class="field-label" for="localstorage-input">localStorage JSON</label>
+          <textarea
+            id="localstorage-input"
+            class="cookies-input"
+            spellcheck="false"
+            placeholder='{"https://maptap.gg":{"key":"value"}}&#10;or single-site: {"origin":"https://maptap.gg","localStorage":{…}}'
+          ></textarea>
         </div>
         <footer class="wrapup-footer">
-          <button type="button" id="cookies-example" class="tool-btn">Load example</button>
+          <button type="button" id="cookies-example" class="tool-btn">Cookie example</button>
           <button type="button" id="cookies-cancel" class="tool-btn">Close</button>
           <button type="button" id="cookies-import" class="tool-btn tool-btn--accent">Import &amp; reload</button>
         </footer>
