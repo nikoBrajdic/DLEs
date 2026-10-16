@@ -1,9 +1,15 @@
 /**
- * Import browser identity (cookies) from a JSON dump produced by
- * tools/chrome-dump/dump-cookies.py (system Python + browser-cookie3).
+ * Browser identity import for DLE game partitions.
  *
- * Streaks often also live in localStorage/IndexedDB — cookies alone may not
- * be enough. Close Chrome if the dump reports a locked DB, then relaunch DLE.
+ * Automatic: tools/chrome-dump/dump-cookies.py (often blocked by Chrome ABE).
+ * Manual: paste/save JSON into %APPDATA%/dle-score-app/chrome-cookies.json
+ *   or use the in-app Cookies dialog.
+ *
+ * Accepted shapes:
+ * 1) App dump: { byUrl: { "https://host/": [ {name,value,domain,path,secure,expires} ] } }
+ * 2) Flat array (EditThisCookie / Cookie-Editor export)
+ * 3) Netscape cookies.txt
+ * 4) Header map: { "centumth.com": "a=1; b=2" }
  */
 import fs from "fs";
 import path from "path";
@@ -17,8 +23,38 @@ export interface IdentityImportResult {
   errors: string[];
 }
 
-function dumpPath(): string {
+export type NormalizedCookie = {
+  name: string;
+  value: string;
+  domain?: string;
+  path?: string;
+  expires?: number | null;
+  httpOnly?: boolean;
+  secure?: boolean;
+};
+
+export type CookieDump = {
+  byUrl?: Record<string, NormalizedCookie[]>;
+  errors?: string[];
+  exportedAt?: string;
+  source?: string;
+};
+
+const GAME_ORIGINS: Record<string, string> = {
+  "centumth.com": "https://www.centumth.com/",
+  "majoritygame.com": "https://www.majoritygame.com/",
+  "maptap.gg": "https://maptap.gg/",
+  "magnitudle.com": "https://magnitudle.com/",
+  "topfivetrivia.com": "https://topfivetrivia.com/",
+  "trivmount.com": "https://www.trivmount.com/",
+};
+
+export function dumpPath(): string {
   return path.join(app.getPath("userData"), "chrome-cookies.json");
+}
+
+export function manualCookiesPath(): string {
+  return path.join(app.getPath("userData"), "manual-cookies.json");
 }
 
 function findPython(): string | null {
@@ -27,7 +63,13 @@ function findPython(): string | null {
       "C:\\Python314\\python.exe",
       "C:\\Python313\\python.exe",
       "C:\\Python312\\python.exe",
-      path.join(process.env["LOCALAPPDATA"] || "", "Programs", "Python", "Python314", "python.exe"),
+      path.join(
+        process.env["LOCALAPPDATA"] || "",
+        "Programs",
+        "Python",
+        "Python314",
+        "python.exe"
+      ),
       "py.exe",
       "python.exe",
     ];
@@ -49,12 +91,11 @@ function findDumpScript(): string | null {
   return candidates.find((p) => p && fs.existsSync(p)) ?? null;
 }
 
-/** Run system-Python cookie dump (DPAPI via browser-cookie3). */
 export function runChromeCookieDump(log: (m: string) => void): string | null {
   const script = findDumpScript();
   const out = dumpPath();
   if (!script) {
-    log("chrome dump script missing — skip cookie import");
+    log("chrome dump script missing — skip auto cookie import");
     return fs.existsSync(out) ? out : null;
   }
   const py = findPython();
@@ -62,11 +103,8 @@ export function runChromeCookieDump(log: (m: string) => void): string | null {
     log("python not found — skip cookie dump");
     return fs.existsSync(out) ? out : null;
   }
-  const args = py.endsWith("py.exe")
-    ? ["-3", script, out]
-    : [script, out];
-  const exe = py.endsWith("py.exe") ? py : py;
-  const r = spawnSync(exe, args, {
+  const args = py.endsWith("py.exe") ? ["-3", script, out] : [script, out];
+  const r = spawnSync(py, args, {
     encoding: "utf8",
     timeout: 120000,
     windowsHide: true,
@@ -79,68 +117,277 @@ export function runChromeCookieDump(log: (m: string) => void): string | null {
   return out;
 }
 
-type CookieDump = {
-  byUrl?: Record<
-    string,
-    Array<{
-      name: string;
-      value: string;
-      domain?: string;
-      path?: string;
-      expires?: number | null;
-      httpOnly?: boolean;
-      secure?: boolean;
-    }>
-  >;
-  errors?: string[];
-};
+function originForDomain(domain: string): string | null {
+  const d = domain.replace(/^\./, "").toLowerCase();
+  for (const [suffix, origin] of Object.entries(GAME_ORIGINS)) {
+    if (d === suffix || d.endsWith("." + suffix)) return origin;
+  }
+  return null;
+}
 
-async function applyCookiesFromDump(
+function hostMatches(cookieDomain: string, host: string): boolean {
+  const d = cookieDomain.replace(/^\./, "").toLowerCase();
+  const h = host.replace(/^www\./, "").toLowerCase();
+  return d === h || d.endsWith("." + h) || h.endsWith("." + d);
+}
+
+/** Parse EditThisCookie / Cookie-Editor / flat cookie objects. */
+function normalizeFlatCookie(raw: Record<string, unknown>): NormalizedCookie | null {
+  const name = String(raw.name ?? raw.Name ?? "");
+  const value = String(raw.value ?? raw.Value ?? "");
+  if (!name) return null;
+  const domain = String(raw.domain ?? raw.Domain ?? "");
+  const pathName = String(raw.path ?? raw.Path ?? "/");
+  const secure = Boolean(raw.secure ?? raw.Secure ?? true);
+  const httpOnly = Boolean(raw.httpOnly ?? raw.HttpOnly ?? false);
+  let expires: number | null = null;
+  const exp =
+    raw.expirationDate ??
+    raw.expires ??
+    raw.Expires ??
+    raw.expiry ??
+    raw.ExpirationDate;
+  if (typeof exp === "number" && exp > 0) {
+    // Cookie-Editor sometimes uses ms
+    expires = exp > 1e12 ? Math.floor(exp / 1000) : exp;
+  } else if (typeof exp === "string" && exp) {
+    const t = Date.parse(exp);
+    if (!Number.isNaN(t)) expires = Math.floor(t / 1000);
+  }
+  return { name, value, domain, path: pathName || "/", secure, httpOnly, expires };
+}
+
+function parseNetscape(text: string): NormalizedCookie[] {
+  const out: NormalizedCookie[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith("#")) continue;
+    const parts = t.split("\t");
+    if (parts.length < 7) continue;
+    const [domain, , pathName, secure, expires, name, value] = parts;
+    out.push({
+      domain,
+      path: pathName || "/",
+      secure: /^TRUE$/i.test(secure),
+      expires: Number(expires) > 0 ? Number(expires) : null,
+      name,
+      value,
+    });
+  }
+  return out;
+}
+
+function parseHeaderMap(obj: Record<string, unknown>): CookieDump {
+  const byUrl: Record<string, NormalizedCookie[]> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (typeof val !== "string") continue;
+    const origin =
+      originForDomain(key) ||
+      (key.startsWith("http") ? key : null) ||
+      `https://${key.replace(/^\./, "")}/`;
+    const host = (() => {
+      try {
+        return new URL(origin).hostname;
+      } catch {
+        return key;
+      }
+    })();
+    const cookies: NormalizedCookie[] = [];
+    for (const part of val.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx <= 0) continue;
+      const name = part.slice(0, idx).trim();
+      const value = part.slice(idx + 1).trim();
+      if (!name) continue;
+      cookies.push({
+        name,
+        value,
+        domain: host,
+        path: "/",
+        secure: true,
+      });
+    }
+    if (cookies.length) byUrl[origin] = cookies;
+  }
+  return { byUrl, source: "header-map" };
+}
+
+/**
+ * Accept several common cookie export shapes and normalize to CookieDump.
+ */
+export function parseCookieInput(raw: string): CookieDump {
+  const text = raw.replace(/^\uFEFF/, "").trim();
+  if (!text) return { byUrl: {}, errors: ["empty input"] };
+
+  // Netscape
+  if (text.includes("# Netscape") || /^\S+\tTRUE\t/m.test(text) || /^\S+\tFALSE\t/m.test(text)) {
+    const flat = parseNetscape(text);
+    const byUrl: Record<string, NormalizedCookie[]> = {};
+    for (const c of flat) {
+      const origin = originForDomain(c.domain || "") || `https://${(c.domain || "").replace(/^\./, "")}/`;
+      (byUrl[origin] ||= []).push(c);
+    }
+    return { byUrl, source: "netscape", exportedAt: new Date().toISOString() };
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return { byUrl: {}, errors: ["Not valid JSON or Netscape cookies.txt"] };
+  }
+
+  // App dump
+  if (data && typeof data === "object" && !Array.isArray(data) && "byUrl" in (data as object)) {
+    const dump = data as CookieDump;
+    dump.source = dump.source || "byUrl";
+    dump.exportedAt = dump.exportedAt || new Date().toISOString();
+    return dump;
+  }
+
+  // Flat array (EditThisCookie / Cookie-Editor)
+  if (Array.isArray(data)) {
+    const byUrl: Record<string, NormalizedCookie[]> = {};
+    for (const row of data) {
+      if (!row || typeof row !== "object") continue;
+      const c = normalizeFlatCookie(row as Record<string, unknown>);
+      if (!c) continue;
+      const origin =
+        originForDomain(c.domain || "") ||
+        `https://${(c.domain || "localhost").replace(/^\./, "")}/`;
+      (byUrl[origin] ||= []).push(c);
+    }
+    return {
+      byUrl,
+      source: "flat-array",
+      exportedAt: new Date().toISOString(),
+    };
+  }
+
+  // Header map or mixed object of domain → cookie string / array
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    const stringVals = Object.values(obj).every(
+      (v) => typeof v === "string" || v == null
+    );
+    if (stringVals) return parseHeaderMap(obj);
+
+    const byUrl: Record<string, NormalizedCookie[]> = {};
+    for (const [key, val] of Object.entries(obj)) {
+      if (!Array.isArray(val)) continue;
+      const origin =
+        key.startsWith("http") ? key : originForDomain(key) || `https://${key}/`;
+      for (const row of val) {
+        if (!row || typeof row !== "object") continue;
+        const c = normalizeFlatCookie(row as Record<string, unknown>);
+        if (c) (byUrl[origin] ||= []).push(c);
+      }
+    }
+    if (Object.keys(byUrl).length) {
+      return { byUrl, source: "domain-arrays", exportedAt: new Date().toISOString() };
+    }
+  }
+
+  return { byUrl: {}, errors: ["Unrecognized cookie format"] };
+}
+
+export function saveCookieDump(dump: CookieDump, file = manualCookiesPath()): string {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const payload: CookieDump = {
+    ...dump,
+    exportedAt: dump.exportedAt || new Date().toISOString(),
+    source: dump.source || "manual",
+  };
+  fs.writeFileSync(file, JSON.stringify(payload, null, 2), "utf8");
+  // Also mirror to the auto path so existing import path picks it up
+  fs.writeFileSync(dumpPath(), JSON.stringify(payload, null, 2), "utf8");
+  return file;
+}
+
+export function loadBestCookieDump(): CookieDump | null {
+  for (const file of [manualCookiesPath(), dumpPath()]) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8")) as CookieDump;
+    } catch {
+      // try next
+    }
+  }
+  return null;
+}
+
+async function setOneCookie(
+  ses: Session,
+  gameUrl: string,
+  c: NormalizedCookie
+): Promise<boolean> {
+  const hostFallback = new URL(gameUrl).hostname;
+  const domain = (c.domain || hostFallback).replace(/^\./, "");
+  const secure = c.secure !== false;
+  const pathName = c.path || "/";
+  try {
+    await ses.cookies.set({
+      url: `${secure ? "https" : "http"}://${domain}${pathName}`,
+      name: c.name,
+      value: String(c.value),
+      domain: c.domain || domain,
+      path: pathName,
+      secure,
+      httpOnly: Boolean(c.httpOnly),
+      expirationDate:
+        typeof c.expires === "number" && c.expires > 0 ? c.expires : undefined,
+    });
+    return true;
+  } catch {
+    try {
+      await ses.cookies.set({
+        url: gameUrl,
+        name: c.name,
+        value: String(c.value),
+        path: pathName,
+        secure,
+        httpOnly: Boolean(c.httpOnly),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
+export async function applyCookiesFromDump(
   ses: Session,
   gameUrl: string,
   dump: CookieDump
 ): Promise<number> {
   const host = new URL(gameUrl).hostname.replace(/^www\./, "");
   let set = 0;
+
+  // Prefer byUrl buckets that match this game
   for (const [url, cookies] of Object.entries(dump.byUrl || {})) {
     let uHost = "";
     try {
       uHost = new URL(url).hostname.replace(/^www\./, "");
     } catch {
-      continue;
+      uHost = url.replace(/^www\./, "");
     }
-    if (uHost !== host && !host.endsWith(uHost) && !uHost.endsWith(host)) continue;
+    if (!hostMatches(uHost, host) && !hostMatches(host, uHost)) continue;
     for (const c of cookies || []) {
-      try {
-        const domain = (c.domain || uHost).replace(/^\./, "");
-        const secure = c.secure !== false;
-        await ses.cookies.set({
-          url: `${secure ? "https" : "http"}://${domain.replace(/^\./, "")}${c.path || "/"}`,
-          name: c.name,
-          value: String(c.value),
-          domain: c.domain,
-          path: c.path || "/",
-          secure,
-          httpOnly: Boolean(c.httpOnly),
-          expirationDate:
-            typeof c.expires === "number" && c.expires > 0 ? c.expires : undefined,
-        });
-        set += 1;
-      } catch {
-        try {
-          await ses.cookies.set({
-            url: gameUrl,
-            name: c.name,
-            value: String(c.value),
-            path: c.path || "/",
-          });
-          set += 1;
-        } catch {
-          // skip
+      if (await setOneCookie(ses, gameUrl, c)) set += 1;
+    }
+  }
+
+  // Also scan all buckets for cookies whose domain matches (flat exports)
+  if (set === 0) {
+    for (const cookies of Object.values(dump.byUrl || {})) {
+      for (const c of cookies || []) {
+        if (c.domain && hostMatches(c.domain, host)) {
+          if (await setOneCookie(ses, gameUrl, c)) set += 1;
         }
       }
     }
   }
+
   await ses.cookies.flushStore();
   return set;
 }
@@ -156,25 +403,54 @@ export async function importIdentityForGame(
     errors: [],
   };
 
-  const file = dumpPath();
-  result.dumpPath = file;
-  if (!fs.existsSync(file)) {
-    result.errors.push("no cookie dump yet");
-    log(`identity ${gameUrl}: no dump at ${file}`);
+  const dump = loadBestCookieDump();
+  result.dumpPath = manualCookiesPath();
+  if (!dump) {
+    result.errors.push("no cookie dump yet — use Cookies dialog or drop a JSON file");
+    log(`identity ${gameUrl}: no dump`);
     return result;
   }
+  if (dump.errors?.length) result.errors.push(...dump.errors);
 
   try {
-    const dump = JSON.parse(fs.readFileSync(file, "utf8")) as CookieDump;
-    if (dump.errors?.length) result.errors.push(...dump.errors);
     const ses = session.fromPartition(partition);
     result.cookiesSet = await applyCookiesFromDump(ses, gameUrl, dump);
-    log(`identity ${gameUrl}: cookies=${result.cookiesSet}`);
+    log(`identity ${gameUrl}: cookies=${result.cookiesSet} source=${dump.source || "?"}`);
   } catch (err) {
     result.errors.push(String(err));
     log(`identity ${gameUrl}: ${err}`);
   }
   return result;
+}
+
+/** Save pasted/imported text and return parse + save summary. */
+export function ingestManualCookieText(raw: string): {
+  ok: boolean;
+  file: string;
+  cookieCount: number;
+  origins: string[];
+  errors: string[];
+  dump: CookieDump;
+} {
+  const dump = parseCookieInput(raw);
+  const origins = Object.keys(dump.byUrl || {});
+  const cookieCount = origins.reduce(
+    (n, o) => n + (dump.byUrl?.[o]?.length || 0),
+    0
+  );
+  const errors = [...(dump.errors || [])];
+  if (!cookieCount) {
+    return {
+      ok: false,
+      file: "",
+      cookieCount: 0,
+      origins: [],
+      errors: errors.length ? errors : ["No cookies parsed for DLE game hosts"],
+      dump,
+    };
+  }
+  const file = saveCookieDump(dump);
+  return { ok: true, file, cookieCount, origins, errors, dump };
 }
 
 export async function readChromeLocalStorage(
@@ -201,4 +477,33 @@ export function chromeUserDataHint(): string {
     );
   }
   return "(chrome profile)";
+}
+
+export function exampleManualCookieJson(): string {
+  return JSON.stringify(
+    {
+      byUrl: {
+        "https://www.centumth.com/": [
+          {
+            name: "YOUR_COOKIE_NAME",
+            value: "YOUR_COOKIE_VALUE",
+            domain: ".centumth.com",
+            path: "/",
+            secure: true,
+          },
+        ],
+        "https://maptap.gg/": [
+          {
+            name: "YOUR_COOKIE_NAME",
+            value: "YOUR_COOKIE_VALUE",
+            domain: ".maptap.gg",
+            path: "/",
+            secure: true,
+          },
+        ],
+      },
+    },
+    null,
+    2
+  );
 }

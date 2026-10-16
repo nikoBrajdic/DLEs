@@ -46,6 +46,24 @@ interface DleApi {
   closeWrapup: () => Promise<boolean>;
   reloadActive: () => Promise<boolean>;
   clickShare: (gameId?: string) => Promise<{ ok: boolean }>;
+  cookiesExample: () => Promise<string>;
+  cookiesStatus: () => Promise<{
+    hasDump: boolean;
+    source: string | null;
+    cookieCount: number;
+    origins: string[];
+    exportedAt: string | null;
+  }>;
+  importCookiesText: (raw: string) => Promise<{
+    ok: boolean;
+    cookieCount?: number;
+    origins?: string[];
+    errors?: string[];
+    appliedCookies?: number;
+  }>;
+  openCookiesDialog: () => Promise<boolean>;
+  closeCookiesDialog: () => Promise<boolean>;
+  reimportIdentity: () => Promise<{ total: number }>;
   onState: (cb: (state: ShellState) => void) => () => void;
   onAllDone: (cb: () => void) => () => void;
 }
@@ -62,6 +80,9 @@ const statusEl = document.getElementById("status")!;
 const wrapupEl = document.getElementById("wrapup") as HTMLDialogElement;
 const wrapupList = document.getElementById("wrapup-list")!;
 const wrapupToast = document.getElementById("wrapup-toast")!;
+const cookiesEl = document.getElementById("cookies") as HTMLDialogElement;
+const cookiesInput = document.getElementById("cookies-input") as HTMLTextAreaElement;
+const cookiesStatusEl = document.getElementById("cookies-status")!;
 const modeBtn = document.getElementById("btn-mode")!;
 
 function showStatus(msg: string, ms = 2200): void {
@@ -192,6 +213,20 @@ async function openWrapup(): Promise<void> {
   if (!wrapupEl.open) wrapupEl.showModal();
 }
 
+async function refreshCookiesStatus(): Promise<void> {
+  const s = await api().cookiesStatus();
+  cookiesStatusEl.textContent = s.hasDump
+    ? `Loaded: ${s.cookieCount} cookies across ${s.origins.length} origins` +
+      (s.source ? ` (${s.source})` : "")
+    : "No cookies on disk yet.";
+}
+
+async function openCookies(): Promise<void> {
+  await api().openCookiesDialog();
+  await refreshCookiesStatus();
+  if (!cookiesEl.open) cookiesEl.showModal();
+}
+
 function wireUi(): void {
   document.getElementById("btn-min")!.addEventListener("click", () => {
     void api().minimize();
@@ -216,6 +251,33 @@ function wireUi(): void {
   });
   document.getElementById("btn-wrapup")!.addEventListener("click", () => {
     void openWrapup();
+  });
+  document.getElementById("btn-cookies")!.addEventListener("click", () => {
+    void openCookies();
+  });
+  document.getElementById("cookies-cancel")!.addEventListener("click", async () => {
+    cookiesEl.close();
+    await api().closeCookiesDialog();
+  });
+  document.getElementById("cookies-example")!.addEventListener("click", async () => {
+    cookiesInput.value = await api().cookiesExample();
+  });
+  document.getElementById("cookies-import")!.addEventListener("click", async () => {
+    const res = await api().importCookiesText(cookiesInput.value);
+    if (!res.ok) {
+      showStatus(res.errors?.join("; ") || "Import failed");
+      return;
+    }
+    showStatus(
+      `Imported ${res.cookieCount} cookies` +
+        (res.appliedCookies != null ? ` (applied ${res.appliedCookies})` : "")
+    );
+    await refreshCookiesStatus();
+    cookiesEl.close();
+    await api().closeCookiesDialog();
+  });
+  cookiesEl.addEventListener("close", () => {
+    void api().closeCookiesDialog();
   });
   document.getElementById("wrapup-cancel")!.addEventListener("click", async () => {
     wrapupEl.close();

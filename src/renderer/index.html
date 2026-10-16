@@ -23,6 +23,9 @@
         <button type="button" id="btn-wrapup" class="tool-btn tool-btn--accent" title="Open wrap-up">
           Wrap-up
         </button>
+        <button type="button" id="btn-cookies" class="tool-btn" title="Import browser cookies manually">
+          Cookies
+        </button>
         <button type="button" id="btn-reload" class="tool-btn" title="Reload tab">↻</button>
         <div class="win-controls">
           <button type="button" id="btn-min" class="win-btn" title="Minimize" aria-label="Minimize">─</button>
@@ -46,6 +49,33 @@
           <button type="button" id="wrapup-copy" class="tool-btn tool-btn--accent">Copy for WhatsApp</button>
         </footer>
         <p id="wrapup-toast" class="wrapup-toast" hidden>Copied</p>
+      </form>
+    </dialog>
+
+    <dialog id="cookies" class="wrapup">
+      <form method="dialog" class="wrapup-inner" id="cookies-form">
+        <header class="wrapup-header">
+          <h1>Import cookies</h1>
+          <p class="wrapup-sub">
+            Paste EditThisCookie / Cookie-Editor JSON, Netscape cookies.txt, a
+            <code>byUrl</code> dump, or a domain → <code>name=value; …</code> map.
+            Saved under <code>%APPDATA%\dle-score-app\manual-cookies.json</code>.
+          </p>
+          <p id="cookies-status" class="wrapup-sub"></p>
+        </header>
+        <div class="wrapup-list">
+          <textarea
+            id="cookies-input"
+            class="cookies-input"
+            spellcheck="false"
+            placeholder='[{"domain":".maptap.gg","name":"…","value":"…","path":"/","secure":true}]'
+          ></textarea>
+        </div>
+        <footer class="wrapup-footer">
+          <button type="button" id="cookies-example" class="tool-btn">Load example</button>
+          <button type="button" id="cookies-cancel" class="tool-btn">Close</button>
+          <button type="button" id="cookies-import" class="tool-btn tool-btn--accent">Import &amp; reload</button>
+        </footer>
       </form>
     </dialog>
 

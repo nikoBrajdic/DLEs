@@ -22,8 +22,11 @@ import {
 } from "./clipboard-watch";
 import { sanitizeShare } from "./share-format";
 import {
+  exampleManualCookieJson,
   importIdentityForGame,
+  ingestManualCookieText,
   injectLocalStorage,
+  loadBestCookieDump,
   readChromeLocalStorage,
   runChromeCookieDump,
 } from "./chrome-identity";
@@ -193,13 +196,41 @@ function shouldPreload(game: GameConfig): boolean {
   return game.preload !== false;
 }
 
-async function prepareIdentity(game: GameConfig, partition: string): Promise<void> {
-  if (identityImported.has(game.id)) return;
+async function prepareIdentity(
+  game: GameConfig,
+  partition: string,
+  force = false
+): Promise<void> {
+  if (!force && identityImported.has(game.id)) return;
   identityImported.add(game.id);
   try {
     await importIdentityForGame(partition, game.url, bootLog);
   } catch (err) {
     bootLog(`identity import failed ${game.id}: ${err}`);
+  }
+}
+
+async function reimportAllIdentity(): Promise<{ total: number }> {
+  identityImported.clear();
+  let total = 0;
+  for (const g of games) {
+    const partition = `persist:game-${g.id}`;
+    // Ensure session exists even if tab not loaded yet
+    const result = await importIdentityForGame(partition, g.url, bootLog);
+    total += result.cookiesSet;
+    identityImported.add(g.id);
+    // Reload open views so sites pick up cookies
+    const view = views.get(g.id);
+    if (view && !view.webContents.isDestroyed()) {
+      view.webContents.reload();
+    }
+  }
+  return { total };
+}
+
+function hideGameViews(): void {
+  for (const view of views.values()) {
+    view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
   }
 }
 
@@ -510,10 +541,7 @@ function registerIpc(): void {
   ipcMain.handle("shell:open-wrapup", () => {
     dayState.wrapUpOpened = true;
     saveDayState(dayState);
-    // Hide game views so dialog is clickable
-    for (const view of views.values()) {
-      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
-    }
+    hideGameViews();
     notifyShell();
     return dayState;
   });
@@ -541,11 +569,41 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("shell:reimport-identity", async () => {
-    identityImported.clear();
-    for (const g of games) {
-      if (!views.has(g.id)) continue;
-      await prepareIdentity(g, `persist:game-${g.id}`);
-    }
+    return reimportAllIdentity();
+  });
+
+  ipcMain.handle("shell:cookies-example", () => exampleManualCookieJson());
+
+  ipcMain.handle("shell:cookies-status", () => {
+    const dump = loadBestCookieDump();
+    const origins = Object.keys(dump?.byUrl || {});
+    const cookieCount = origins.reduce(
+      (n, o) => n + (dump?.byUrl?.[o]?.length || 0),
+      0
+    );
+    return {
+      hasDump: Boolean(dump),
+      source: dump?.source || null,
+      cookieCount,
+      origins,
+      exportedAt: dump?.exportedAt || null,
+    };
+  });
+
+  ipcMain.handle("shell:import-cookies-text", async (_e, raw: string) => {
+    const parsed = ingestManualCookieText(raw);
+    if (!parsed.ok) return parsed;
+    const applied = await reimportAllIdentity();
+    return { ...parsed, appliedCookies: applied.total };
+  });
+
+  ipcMain.handle("shell:open-cookies-dialog", () => {
+    hideGameViews();
+    return true;
+  });
+
+  ipcMain.handle("shell:close-cookies-dialog", () => {
+    layoutViews();
     return true;
   });
 }

@@ -1,0 +1,26 @@
+{
+  "byUrl": {
+    "https://www.centumth.com/": [
+      {
+        "name": "YOUR_COOKIE_NAME",
+        "value": "YOUR_COOKIE_VALUE",
+        "domain": ".centumth.com",
+        "path": "/",
+        "secure": true
+      }
+    ],
+    "https://www.majoritygame.com/": [],
+    "https://maptap.gg/": [
+      {
+        "name": "YOUR_COOKIE_NAME",
+        "value": "YOUR_COOKIE_VALUE",
+        "domain": ".maptap.gg",
+        "path": "/",
+        "secure": true
+      }
+    ],
+    "https://magnitudle.com/": [],
+    "https://topfivetrivia.com/": [],
+    "https://www.trivmount.com/": []
+  }
+}

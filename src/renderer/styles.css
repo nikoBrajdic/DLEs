@@ -293,3 +293,26 @@ body {
   padding: 6px 12px;
   border-radius: 999px;
 }
+
+.cookies-input {
+  width: 100%;
+  min-height: 280px;
+  resize: vertical;
+  background: #10141a;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: 12px/1.45 ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  padding: 12px;
+  user-select: text;
+}
+
+.cookies-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+
+.wrapup-sub code {
+  font-size: 11px;
+  color: #c6d0e0;
+}

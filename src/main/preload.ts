@@ -19,6 +19,13 @@ const api = {
   reloadActive: () => ipcRenderer.invoke("shell:reload-active"),
   clickShare: (gameId?: string) =>
     ipcRenderer.invoke("shell:click-share", gameId),
+  cookiesExample: () => ipcRenderer.invoke("shell:cookies-example"),
+  cookiesStatus: () => ipcRenderer.invoke("shell:cookies-status"),
+  importCookiesText: (raw: string) =>
+    ipcRenderer.invoke("shell:import-cookies-text", raw),
+  openCookiesDialog: () => ipcRenderer.invoke("shell:open-cookies-dialog"),
+  closeCookiesDialog: () => ipcRenderer.invoke("shell:close-cookies-dialog"),
+  reimportIdentity: () => ipcRenderer.invoke("shell:reimport-identity"),
   onState: (cb: (state: unknown) => void) => {
     const handler = (_: unknown, state: unknown) => cb(state);
     ipcRenderer.on("shell:state", handler);
