@@ -54,6 +54,41 @@ const CLIPBOARD_POLL_MS = 700;
 const DONE_POLL_MS = 1800;
 const AUTO_SHARE_COOLDOWN_MS = 8000;
 
+/** Overlay scrollbars for game pages (transparent gutter, thumb on scroll/hover). */
+const GAME_SCROLLBAR_CSS = `
+::-webkit-scrollbar { width: 10px; height: 10px; background: transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active,
+html.is-scrolling::-webkit-scrollbar-thumb,
+html.is-scrolling *::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  background-clip: padding-box;
+}
+`;
+
+const GAME_SCROLLBAR_JS = `
+(() => {
+  if (window.__dleScrollHook) return;
+  window.__dleScrollHook = true;
+  let t = 0;
+  const onScroll = () => {
+    document.documentElement.classList.add("is-scrolling");
+    clearTimeout(t);
+    t = setTimeout(() => document.documentElement.classList.remove("is-scrolling"), 900);
+  };
+  window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+})();
+`;
+
 /** Match Chrome/Firefox “100%” — respect OS DPI, do not override device scale. */
 function applyBrowserZoom(wc: Electron.WebContents): void {
   try {
@@ -65,6 +100,13 @@ function applyBrowserZoom(wc: Electron.WebContents): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
+/**
+ * Translucent shell painted above game views.
+ * Normally only the top chrome strip (so clicks reach the game);
+ * expands to full window while wrap-up / settings dialogs are open.
+ */
+let shellView: BrowserView | null = null;
+let shellExpanded = false;
 let games: GameConfig[] = [];
 let dayState: DayState;
 let activeGameId: string | null = null;
@@ -80,6 +122,27 @@ const localStorageInjected = new Set<string>();
 /** Per-game consent auto-dismiss timers (CMP banners). */
 const consentTimers = new Map<string, NodeJS.Timeout>();
 const consentDismissed = new Set<string>();
+
+function shellWc(): Electron.WebContents | null {
+  if (shellView && !shellView.webContents.isDestroyed()) {
+    return shellView.webContents;
+  }
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+}
+
+function raiseShell(): void {
+  if (!mainWindow || !shellView) return;
+  try {
+    mainWindow.setTopBrowserView(shellView);
+  } catch {
+    // view may not be attached yet
+  }
+}
+
+function injectGameScrollbars(wc: Electron.WebContents): void {
+  void wc.insertCSS(GAME_SCROLLBAR_CSS).catch(() => undefined);
+  void wc.executeJavaScript(GAME_SCROLLBAR_JS, true).catch(() => undefined);
+}
 
 function rendererHtml(): string {
   return path.join(__dirname, "..", "renderer", "index.html");
@@ -108,21 +171,37 @@ function createWindow(): void {
     show: true,
     frame: false,
     autoHideMenuBar: true,
+    // Opaque fallback behind games; shell view is translucent on top.
     backgroundColor: "#1a1d23",
     skipTaskbar: false,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      zoomFactor: 1,
+      backgroundThrottling: true,
+    },
+  });
+
+  // Host window is empty — UI lives in the overlay shell BrowserView.
+  void mainWindow.loadURL(
+    "data:text/html,<html><body style='margin:0;background:#1a1d23'></body></html>"
+  );
+
+  shellView = new BrowserView({
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
       zoomFactor: 1,
-      backgroundThrottling: true,
+      backgroundThrottling: false,
     },
   });
-
+  mainWindow.addBrowserView(shellView);
   bootLog(`loading shell ${rendererHtml()}`);
-  mainWindow.loadFile(rendererHtml());
-  applyBrowserZoom(mainWindow.webContents);
+  void shellView.webContents.loadFile(rendererHtml());
+  applyBrowserZoom(shellView.webContents);
 
   // ready-to-show is preferred; also force-show on did-finish-load so we never
   // stay invisible (paintWhenInitiallyHidden:false previously blocked show).
@@ -133,7 +212,7 @@ function createWindow(): void {
     showMainWindow();
   };
   mainWindow.once("ready-to-show", reveal);
-  mainWindow.webContents.once("did-finish-load", reveal);
+  shellView.webContents.once("did-finish-load", reveal);
   setTimeout(reveal, 1500);
 
   mainWindow.on("resize", () => layoutViews());
@@ -162,6 +241,7 @@ function createWindow(): void {
   mainWindow.on("closed", () => {
     stopWatchers();
     views.clear();
+    shellView = null;
     mainWindow = null;
   });
 }
@@ -169,20 +249,28 @@ function createWindow(): void {
 function layoutViews(): void {
   if (!mainWindow) return;
   const [width, height] = mainWindow.getContentSize();
-  const bounds = {
-    x: 0,
-    y: TAB_BAR_HEIGHT,
-    width,
-    height: Math.max(0, height - TAB_BAR_HEIGHT),
-  };
+  // Games fill the window; translucent chrome overlaps the top edge.
+  const gameBounds = { x: 0, y: 0, width, height };
   for (const [id, view] of views) {
     if (id === activeGameId) {
-      view.setBounds(bounds);
+      view.setBounds(gameBounds);
       view.setAutoResize({ width: true, height: true });
     } else {
       view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
   }
+  if (shellView) {
+    // Full window only for modals — otherwise chrome strip so games stay clickable.
+    const shellH = shellExpanded ? height : TAB_BAR_HEIGHT;
+    shellView.setBounds({ x: 0, y: 0, width, height: shellH });
+    shellView.setAutoResize({ width: true, height: false });
+    raiseShell();
+  }
+}
+
+function expandShell(expanded: boolean): void {
+  shellExpanded = expanded;
+  layoutViews();
 }
 
 function allowClipboard(ses: Electron.Session): void {
@@ -301,6 +389,7 @@ function ensureView(game: GameConfig): BrowserView {
   applyBrowserZoom(view.webContents);
   view.webContents.on("did-finish-load", () => {
     applyBrowserZoom(view.webContents);
+    injectGameScrollbars(view.webContents);
     startConsentPolling(game, view.webContents);
     void dismissConsentOnce(game.id, view.webContents);
     if (localStorageInjected.has(game.id)) return;
@@ -346,15 +435,13 @@ function setActiveGame(gameId: string): void {
   if (!game || !mainWindow) return;
   activeGameId = gameId;
   ensureView(game);
-  // Bring active view to front
-  const view = views.get(gameId)!;
-  mainWindow.setTopBrowserView(view);
   layoutViews();
+  raiseShell();
   notifyShell();
 }
 
 function notifyShell(): void {
-  mainWindow?.webContents.send("shell:state", {
+  shellWc()?.send("shell:state", {
     games,
     dayState,
     activeGameId,
@@ -383,7 +470,7 @@ function captureShare(gameId: string, text: string, markDone = true): void {
   bootLog(`captured ${gameId}: ${cleaned.split("\n")[0]}…`);
 
   if (games.every((g) => dayState.scores[g.id]?.shareText)) {
-    mainWindow?.webContents.send("shell:all-done");
+    shellWc()?.send("shell:all-done");
   }
 }
 
@@ -610,12 +697,14 @@ function registerIpc(): void {
   ipcMain.handle("shell:open-wrapup", () => {
     dayState.wrapUpOpened = true;
     saveDayState(dayState);
+    expandShell(true);
     hideGameViews();
     notifyShell();
     return dayState;
   });
 
   ipcMain.handle("shell:close-wrapup", () => {
+    expandShell(false);
     layoutViews();
     notifyShell();
     return true;
@@ -686,11 +775,13 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("shell:open-cookies-dialog", () => {
+    expandShell(true);
     hideGameViews();
     return true;
   });
 
   ipcMain.handle("shell:close-cookies-dialog", () => {
+    expandShell(false);
     layoutViews();
     return true;
   });
@@ -752,7 +843,10 @@ if (!gotLock) {
       startClipboardWatch();
 
       // Preload all games except MapTap (duration achievements → load on tab select)
-      mainWindow?.webContents.once("did-finish-load", () => {
+      let shellBooted = false;
+      const onShellReady = () => {
+        if (shellBooted) return;
+        shellBooted = true;
         bootLog("shell did-finish-load");
         const first =
           games.find((g) => shouldPreload(g)) ?? games[0];
@@ -763,6 +857,7 @@ if (!gotLock) {
           }
         }
         layoutViews();
+        raiseShell();
         notifyShell();
         bootLog(
           `preloaded: ${games
@@ -773,7 +868,9 @@ if (!gotLock) {
             .map((g) => g.id)
             .join(", ") || "none"}`
         );
-      });
+      };
+      shellView?.webContents.once("did-finish-load", onShellReady);
+      if (shellView && !shellView.webContents.isLoading()) onShellReady();
     } catch (err) {
       bootLog(`startup failure: ${(err as Error)?.stack || err}`);
       dialog.showErrorBox("DLE Scores failed to start", String(err));

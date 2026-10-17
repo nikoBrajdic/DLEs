@@ -45,7 +45,6 @@ interface DleApi {
   openWrapup: () => Promise<DayState>;
   closeWrapup: () => Promise<boolean>;
   reloadActive: () => Promise<boolean>;
-  clickShare: (gameId?: string) => Promise<{ ok: boolean }>;
   cookiesExample: () => Promise<string>;
   cookiesStatus: () => Promise<{
     hasDump: boolean;
@@ -115,6 +114,29 @@ function tabClass(game: GameConfig): { dot: string; label: string } {
   return { dot: "", label: game.name };
 }
 
+function faviconUrl(game: GameConfig): string {
+  try {
+    return new URL("/favicon.ico", game.url).href;
+  } catch {
+    return "";
+  }
+}
+
+function wireScrollFade(el: HTMLElement): void {
+  if ((el as HTMLElement & { __dleScroll?: boolean }).__dleScroll) return;
+  (el as HTMLElement & { __dleScroll?: boolean }).__dleScroll = true;
+  let timer = 0;
+  el.addEventListener(
+    "scroll",
+    () => {
+      el.classList.add("is-scrolling");
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => el.classList.remove("is-scrolling"), 900);
+    },
+    { passive: true }
+  );
+}
+
 function renderTabs(): void {
   if (!state) return;
   tabsEl.innerHTML = "";
@@ -125,12 +147,24 @@ function renderTabs(): void {
     btn.setAttribute("role", "tab");
     btn.dataset.gameId = game.id;
     const { dot, label } = tabClass(game);
-    btn.innerHTML = `<span class="tab-dot ${dot}"></span><span>${escapeHtml(label)}</span>`;
+    const icon = faviconUrl(game);
+    btn.innerHTML =
+      `<span class="tab-lead">` +
+      `<span class="tab-dot ${dot}"></span>` +
+      (icon
+        ? `<img class="tab-favicon" src="${escapeHtml(icon)}" alt="" width="14" height="14" />`
+        : "") +
+      `</span><span>${escapeHtml(label)}</span>`;
+    const img = btn.querySelector("img.tab-favicon") as HTMLImageElement | null;
+    if (img) {
+      img.addEventListener("error", () => img.classList.add("is-missing"));
+    }
     btn.addEventListener("click", () => {
       void api().selectTab(game.id);
     });
     tabsEl.appendChild(btn);
   }
+  wireScrollFade(tabsEl);
   modeBtn.textContent = state.windowMode === "windowed" ? "⬜" : "▢";
   modeBtn.title =
     state.windowMode === "windowed"
@@ -185,7 +219,8 @@ function renderWrapup(): void {
     } else {
       const missing = document.createElement("p");
       missing.className = "score-missing";
-      missing.textContent = "No share string captured yet — finish the game and hit Share/Capture.";
+      missing.textContent =
+        "No share string yet — finish the game (auto-share) or copy it, then open Wrap-up.";
       card.appendChild(missing);
     }
 
@@ -210,6 +245,7 @@ function renderWrapup(): void {
     card.appendChild(input);
     wrapupList.appendChild(card);
   }
+  wireScrollFade(wrapupList);
 }
 
 async function openWrapup(): Promise<void> {
@@ -249,17 +285,16 @@ function wireUi(): void {
   document.getElementById("btn-reload")!.addEventListener("click", () => {
     void api().reloadActive();
   });
-  document.getElementById("btn-capture")!.addEventListener("click", async () => {
+  document.getElementById("btn-wrapup")!.addEventListener("click", async () => {
+    // Merge former Capture: pull clipboard into today's scores, then open wrap-up.
     const res = await api().captureClipboard();
     if (res.ok) showStatus("Captured share string");
-    else showStatus(res.reason === "empty-clipboard" ? "Clipboard empty" : "Capture failed");
-  });
-  document.getElementById("btn-share-click")!.addEventListener("click", async () => {
-    const res = await api().clickShare();
-    showStatus(res.ok ? "Clicked Share — waiting for clipboard…" : "Share button not found");
-  });
-  document.getElementById("btn-wrapup")!.addEventListener("click", () => {
-    void openWrapup();
+    else if (res.reason === "empty-clipboard") {
+      // Still open wrap-up — auto-share may already have scores
+    } else if (res.reason) {
+      showStatus("Capture skipped");
+    }
+    await openWrapup();
   });
   document.getElementById("btn-cookies")!.addEventListener("click", () => {
     void openCookies();
