@@ -4,6 +4,7 @@
       "id": "centumth",
       "name": "Centumth",
       "url": "https://www.centumth.com/play",
+      "favicon": "https://www.centumth.com/favicon.png",
       "preload": true,
       "shareButtonSelector": "#root > div > main div.fixed.inset-0.z-50 button, div.fixed.inset-0.z-50 button",
       "doneSelectors": [
@@ -20,6 +21,7 @@
       "id": "majority",
       "name": "Majority",
       "url": "https://www.majoritygame.com/play",
+      "favicon": "https://www.majoritygame.com/majority_favicon.png",
       "preload": true,
       "shareButtonSelector": "button.recap__share, .recap__stars button, .recap__main button.pill-btn",
       "doneSelectors": [
@@ -37,6 +39,7 @@
       "id": "maptap",
       "name": "MapTap",
       "url": "https://maptap.gg/",
+      "favicon": "https://maptap.gg/favicon.ico",
       "preload": false,
       "shareButtonSelector": "#share-button",
       "doneSelectors": [
@@ -52,6 +55,7 @@
       "id": "magnitudle",
       "name": "Size It Up",
       "url": "https://magnitudle.com/size-it-up",
+      "favicon": "https://magnitudle.com/icon-magnitude.png",
       "preload": true,
       "shareButtonSelector": "main button.rounded-2xl.max-w-sm.min-h-12",
       "doneSelectors": [
@@ -68,6 +72,7 @@
       "id": "topfive",
       "name": "Top 5",
       "url": "https://topfivetrivia.com/?utm_medium=share",
+      "favicon": "https://topfivetrivia.com/favicon.ico",
       "preload": true,
       "shareButtonSelector": "div.fixed.inset-0 button.py-3.px-12, div.fixed.inset-0 button",
       "doneSelectors": [
@@ -84,6 +89,7 @@
       "id": "trivmount",
       "name": "Trivmount",
       "url": "https://www.trivmount.com/play",
+      "favicon": "icons/trivmount.png",
       "preload": true,
       "shareButtonSelector": "div.result__actions button.pbtn.pbtn--primary, button.pbtn.pbtn--primary",
       "doneSelectors": [
@@ -95,7 +101,7 @@
         "^Trivmount #\\d+",
         "SUMMIT|Trivmount #"
       ],
-      "notes": "Preload. Sanitize drops #N and URL."
+      "notes": "Preload. Sanitize drops #N and URL. Favicon is generated (site sets it via canvas)."
     }
   ]
 }

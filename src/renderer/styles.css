@@ -84,16 +84,16 @@ body {
   border-bottom: none;
   background: var(--bg-tab);
   color: var(--text-dim);
-  padding: 0 12px;
+  padding: 0 10px;
   border-radius: 8px 8px 0 0;
   font: 600 12px/1 var(--font);
-  letter-spacing: 0.02em;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  white-space: nowrap;
-  max-width: 168px;
+  min-width: 44px;
+  height: 100%;
 }
 
 .tab:hover {
@@ -105,13 +105,6 @@ body {
   background: var(--bg-tab-active);
   color: var(--text);
   border-color: rgba(255, 255, 255, 0.08);
-}
-
-.tab-lead {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-shrink: 0;
 }
 
 .tab-dot {
@@ -131,16 +124,21 @@ body {
 }
 
 .tab-favicon {
-  width: 14px;
-  height: 14px;
-  border-radius: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
   object-fit: contain;
   flex-shrink: 0;
   background: rgba(255, 255, 255, 0.06);
 }
 
-.tab-favicon.is-missing {
-  display: none;
+.tab-favicon--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
 }
 
 .chrome-actions {

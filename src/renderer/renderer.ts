@@ -4,6 +4,7 @@ interface GameConfig {
   id: string;
   name: string;
   url: string;
+  favicon?: string;
 }
 
 interface GameDayScore {
@@ -107,14 +108,21 @@ function showStatus(msg: string, ms = 2200): void {
   }, ms);
 }
 
-function tabClass(game: GameConfig): { dot: string; label: string } {
+function tabDotClass(game: GameConfig): string {
   const score = state?.dayState.scores[game.id];
-  if (score?.shareText) return { dot: "is-done", label: game.name };
-  if (score?.done) return { dot: "is-ready", label: game.name };
-  return { dot: "", label: game.name };
+  if (score?.shareText) return "is-done";
+  if (score?.done) return "is-ready";
+  return "";
 }
 
 function faviconUrl(game: GameConfig): string {
+  if (game.favicon) {
+    if (/^https?:\/\//i.test(game.favicon) || game.favicon.startsWith("data:")) {
+      return game.favicon;
+    }
+    // Relative to shell renderer (e.g. icons/trivmount.png)
+    return game.favicon;
+  }
   try {
     return new URL("/favicon.ico", game.url).href;
   } catch {
@@ -145,19 +153,29 @@ function renderTabs(): void {
     btn.type = "button";
     btn.className = "tab" + (state.activeGameId === game.id ? " is-active" : "");
     btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-label", game.name);
+    btn.title = game.name;
     btn.dataset.gameId = game.id;
-    const { dot, label } = tabClass(game);
+    const dot = tabDotClass(game);
     const icon = faviconUrl(game);
+    // Icon-only tabs: status dot + favicon (no text label).
     btn.innerHTML =
-      `<span class="tab-lead">` +
       `<span class="tab-dot ${dot}"></span>` +
       (icon
-        ? `<img class="tab-favicon" src="${escapeHtml(icon)}" alt="" width="14" height="14" />`
-        : "") +
-      `</span><span>${escapeHtml(label)}</span>`;
+        ? `<img class="tab-favicon" src="${escapeHtml(icon)}" alt="" width="18" height="18" />`
+        : `<span class="tab-favicon tab-favicon--fallback">${escapeHtml(
+            game.name.slice(0, 1)
+          )}</span>`);
     const img = btn.querySelector("img.tab-favicon") as HTMLImageElement | null;
     if (img) {
-      img.addEventListener("error", () => img.classList.add("is-missing"));
+      img.addEventListener("error", () => {
+        img.replaceWith(
+          Object.assign(document.createElement("span"), {
+            className: "tab-favicon tab-favicon--fallback",
+            textContent: game.name.slice(0, 1),
+          })
+        );
+      });
     }
     btn.addEventListener("click", () => {
       void api().selectTab(game.id);
