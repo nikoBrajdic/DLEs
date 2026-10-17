@@ -105,6 +105,7 @@ function applyBrowserZoom(wc: Electron.WebContents): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let splashWindow: BrowserWindow | null = null;
 /** Left peek rail (game tabs). Right peek rail (tools + window controls + dialogs). */
 let leftRail: BrowserView | null = null;
 let rightRail: BrowserView | null = null;
@@ -169,6 +170,54 @@ function rendererHtml(): string {
   return path.join(__dirname, "..", "renderer", "index.html");
 }
 
+function splashHtml(): string {
+  return path.join(__dirname, "..", "renderer", "splash.html");
+}
+
+/** Lightweight window shown immediately while rails/games warm up. */
+function showSplash(): void {
+  if (splashWindow && !splashWindow.isDestroyed()) return;
+  splashWindow = new BrowserWindow({
+    width: 720,
+    height: 480,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    frame: false,
+    show: true,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    backgroundColor: "#1c1f26",
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  splashWindow.center();
+  void splashWindow.loadFile(splashHtml());
+  splashWindow.once("ready-to-show", () => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.show();
+  });
+  bootLog("splash shown");
+}
+
+function dismissSplash(): void {
+  if (!splashWindow || splashWindow.isDestroyed()) {
+    splashWindow = null;
+    return;
+  }
+  try {
+    splashWindow.close();
+  } catch {
+    // ignore
+  }
+  splashWindow = null;
+  bootLog("splash dismissed");
+}
+
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (!mainWindow.isVisible()) {
@@ -182,6 +231,7 @@ function showMainWindow(): void {
   // BrowserView sometimes needs a second layout tick on Windows after show/maximize
   setTimeout(() => layoutViews(), 50);
   setTimeout(() => layoutViews(), 250);
+  dismissSplash();
   bootLog("window shown");
 }
 
@@ -189,7 +239,7 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
-    show: true,
+    show: false,
     frame: false,
     autoHideMenuBar: true,
     // Opaque fallback behind games; shell view is translucent on top.
@@ -219,17 +269,13 @@ function createWindow(): void {
   applyBrowserZoom(leftRail.webContents);
   applyBrowserZoom(rightRail.webContents);
 
-  // ready-to-show is preferred; also force-show on did-finish-load so we never
-  // stay invisible (paintWhenInitiallyHidden:false previously blocked show).
-  let shown = false;
-  const reveal = () => {
-    if (shown) return;
-    shown = true;
-    showMainWindow();
-  };
-  mainWindow.once("ready-to-show", reveal);
-  rightRail.webContents.once("did-finish-load", reveal);
-  setTimeout(reveal, 1500);
+  // Main window stays hidden under the splash until the first game paints
+  // (see onShellReady). Safety reveal if boot stalls.
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      showMainWindow();
+    }
+  }, 14000);
 
   mainWindow.on("resize", () => layoutViews());
   mainWindow.on("maximize", () => {
@@ -260,6 +306,7 @@ function createWindow(): void {
     leftRail = null;
     rightRail = null;
     mainWindow = null;
+    dismissSplash();
   });
 }
 
@@ -890,6 +937,8 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     bootLog(`ready platform=${process.platform} pkg=${app.getAppPath()}`);
+    // Cover the cold-start gap (~game preload) with a splash immediately.
+    showSplash();
     // Allow clipboard writes from game pages without gesture where possible
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
       if (
@@ -937,12 +986,32 @@ if (!gotLock) {
             .map((g) => g.id)
             .join(", ") || "none"}`
         );
+
+        // Keep splash up until the first game finishes its first paint.
+        let revealed = false;
+        const revealMain = () => {
+          if (revealed) return;
+          revealed = true;
+          showMainWindow();
+        };
+        const firstView = first ? views.get(first.id) : null;
+        if (firstView && !firstView.webContents.isDestroyed()) {
+          firstView.webContents.once("did-finish-load", () => {
+            setTimeout(revealMain, 350);
+          });
+          if (!firstView.webContents.isLoading()) {
+            setTimeout(revealMain, 350);
+          }
+        } else {
+          setTimeout(revealMain, 600);
+        }
       };
       const waitFor = rightRail?.webContents ?? leftRail?.webContents;
       waitFor?.once("did-finish-load", onShellReady);
       if (waitFor && !waitFor.isLoading()) onShellReady();
     } catch (err) {
       bootLog(`startup failure: ${(err as Error)?.stack || err}`);
+      dismissSplash();
       dialog.showErrorBox("DLE Scores failed to start", String(err));
       app.quit();
     }

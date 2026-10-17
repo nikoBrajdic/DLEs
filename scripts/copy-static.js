@@ -7,8 +7,17 @@ const destStatic = path.join(root, "dist", "renderer");
 
 fs.mkdirSync(destStatic, { recursive: true });
 
-for (const file of ["index.html", "styles.css"]) {
-  fs.copyFileSync(path.join(srcStatic, file), path.join(destStatic, file));
+for (const file of [
+  "index.html",
+  "styles.css",
+  "splash.html",
+  "splash.css",
+  "splash.js",
+]) {
+  const src = path.join(srcStatic, file);
+  if (fs.existsSync(src)) {
+    fs.copyFileSync(src, path.join(destStatic, file));
+  }
 }
 
 function copyDir(src, dest) {
