@@ -1,9 +1,10 @@
 /**
  * Browser identity import for DLE game partitions.
  *
- * Automatic: tools/chrome-dump/dump-cookies.py (often blocked by Chrome ABE).
- * Manual: paste/save JSON into %APPDATA%/dle-score-app/chrome-cookies.json
- *   or use the in-app Cookies dialog.
+ * Chrome App-Bound Encryption blocks reading the browser profile from the app.
+ * Use the in-app Cookies dialog (or drop JSON under userData) — see
+ * IMPORT-BROWSER-IDENTITY.md. The optional tools/chrome-dump script is a
+ * best-effort fallback that usually fails under modern Chrome.
  *
  * Accepted shapes:
  * 1) App dump: { byUrl: { "https://host/": [ {name,value,domain,path,secure,expires} ] } }

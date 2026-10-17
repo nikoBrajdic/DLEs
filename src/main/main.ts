@@ -30,7 +30,6 @@ import {
   loadBestCookieDump,
   loadLocalStorageDump,
   readChromeLocalStorage,
-  runChromeCookieDump,
 } from "./chrome-identity";
 import { tryDismissConsent } from "./consent-dismiss";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
@@ -183,8 +182,8 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Lightweight splash. Must fully present before startup continues.
- * Cookie dump used to spawnSync and freeze the main process mid-present,
- * leaving a half-transparent Win11 frameless window.
+ * Keep the main process free during present — any sync work mid-show
+ * leaves a half-transparent Win11 frameless window.
  */
 async function showSplash(): Promise<void> {
   if (splashWindow && !splashWindow.isDestroyed() && splashShownAt) return;
@@ -1012,7 +1011,7 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     bootLog(`ready platform=${process.platform} pkg=${app.getAppPath()}`);
-    // Paint splash first; cookie dump must stay async so it can't freeze mid-present.
+    // Paint splash first — no sync startup work until it has presented.
     try {
       await showSplash();
     } catch (err) {
@@ -1031,9 +1030,8 @@ if (!gotLock) {
     });
 
     try {
-      // Close Chrome first if dump fails (Cookies DB lock). System Node, not Electron.
-      // Non-blocking spawn — keeps the splash compositor alive on Windows.
-      await runChromeCookieDump(bootLog);
+      // Identity comes from the in-app Cookies/localStorage dialog (Chrome ABE
+      // blocks automatic profile reads). See IMPORT-BROWSER-IDENTITY.md.
       games = loadGamesConfig();
       dayState = loadDayState(games);
       registerIpc();
