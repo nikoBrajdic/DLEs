@@ -22,6 +22,7 @@ interface DayState {
 }
 
 type WindowMode = "maximized" | "windowed" | "fullscreen";
+type RailSide = "left" | "right";
 
 interface ShellState {
   games: GameConfig[];
@@ -75,6 +76,8 @@ interface DleApi {
   openCookiesDialog: () => Promise<boolean>;
   closeCookiesDialog: () => Promise<boolean>;
   reimportIdentity: () => Promise<{ total: number }>;
+  setRailHover: (side: RailSide, hovered: boolean) => Promise<boolean>;
+  reportRailSize: (side: RailSide, height: number) => Promise<boolean>;
   onState: (cb: (state: ShellState) => void) => () => void;
   onAllDone: (cb: () => void) => () => void;
 }
@@ -83,9 +86,18 @@ function api(): DleApi {
   return (window as unknown as { dle: DleApi }).dle;
 }
 
+function railSide(): RailSide {
+  const q = new URLSearchParams(location.search);
+  return q.get("rail") === "right" ? "right" : "left";
+}
+
+const side = railSide();
 let state: ShellState | null = null;
 let toastTimer: number | undefined;
+let leaveTimer = 0;
 
+const railLeft = document.getElementById("rail-left")!;
+const railRight = document.getElementById("rail-right")!;
 const tabsEl = document.getElementById("tabs")!;
 const statusEl = document.getElementById("status")!;
 const wrapupEl = document.getElementById("wrapup") as HTMLDialogElement;
@@ -97,9 +109,19 @@ const localStorageInput = document.getElementById(
   "localstorage-input"
 ) as HTMLTextAreaElement;
 const cookiesStatusEl = document.getElementById("cookies-status")!;
-const modeBtn = document.getElementById("btn-mode")!;
+const modeBtn = document.getElementById("btn-mode");
+
+document.body.dataset.rail = side;
+if (side === "left") {
+  railLeft.hidden = false;
+  railRight.hidden = true;
+} else {
+  railLeft.hidden = true;
+  railRight.hidden = false;
+}
 
 function showStatus(msg: string, ms = 2200): void {
+  if (side !== "right") return;
   statusEl.textContent = msg;
   statusEl.hidden = false;
   window.clearTimeout(toastTimer);
@@ -116,13 +138,7 @@ function tabDotClass(game: GameConfig): string {
 }
 
 function faviconUrl(game: GameConfig): string {
-  if (game.favicon) {
-    if (/^https?:\/\//i.test(game.favicon) || game.favicon.startsWith("data:")) {
-      return game.favicon;
-    }
-    // Relative to shell renderer (e.g. icons/trivmount.png)
-    return game.favicon;
-  }
+  if (game.favicon) return game.favicon;
   try {
     return new URL("/favicon.ico", game.url).href;
   } catch {
@@ -145,8 +161,18 @@ function wireScrollFade(el: HTMLElement): void {
   );
 }
 
+function reportSize(): void {
+  const el = side === "left" ? railLeft : railRight;
+  const panel =
+    side === "left"
+      ? tabsEl
+      : (document.querySelector(".rail-stack") as HTMLElement | null);
+  const h = Math.ceil((panel || el).getBoundingClientRect().height) + 8;
+  void api().reportRailSize(side, Math.max(h, 80));
+}
+
 function renderTabs(): void {
-  if (!state) return;
+  if (!state || side !== "left") return;
   tabsEl.innerHTML = "";
   for (const game of state.games) {
     const btn = document.createElement("button");
@@ -158,11 +184,10 @@ function renderTabs(): void {
     btn.dataset.gameId = game.id;
     const dot = tabDotClass(game);
     const icon = faviconUrl(game);
-    // Icon-only tabs: status dot + favicon (no text label).
     btn.innerHTML =
       `<span class="tab-dot ${dot}"></span>` +
       (icon
-        ? `<img class="tab-favicon" src="${escapeHtml(icon)}" alt="" width="18" height="18" />`
+        ? `<img class="tab-favicon" src="${escapeHtml(icon)}" alt="" width="20" height="20" />`
         : `<span class="tab-favicon tab-favicon--fallback">${escapeHtml(
             game.name.slice(0, 1)
           )}</span>`);
@@ -182,14 +207,7 @@ function renderTabs(): void {
     });
     tabsEl.appendChild(btn);
   }
-  wireScrollFade(tabsEl);
-  modeBtn.textContent = state.windowMode === "windowed" ? "⬜" : "▢";
-  modeBtn.title =
-    state.windowMode === "windowed"
-      ? "Maximize"
-      : state.windowMode === "fullscreen"
-        ? "Exit fullscreen / maximize"
-        : "Restore windowed";
+  requestAnimationFrame(reportSize);
 }
 
 function escapeHtml(s: string): string {
@@ -202,7 +220,16 @@ function escapeHtml(s: string): string {
 
 function applyState(next: ShellState): void {
   state = next;
-  renderTabs();
+  if (side === "left") renderTabs();
+  if (side === "right" && modeBtn) {
+    modeBtn.textContent = state.windowMode === "windowed" ? "⬜" : "▢";
+    modeBtn.title =
+      state.windowMode === "windowed"
+        ? "Maximize"
+        : state.windowMode === "fullscreen"
+          ? "Exit fullscreen / maximize"
+          : "Restore windowed";
+  }
 }
 
 function buildWhatsAppMessage(): string {
@@ -219,7 +246,7 @@ function buildWhatsAppMessage(): string {
 }
 
 function renderWrapup(): void {
-  if (!state) return;
+  if (!state || side !== "right") return;
   wrapupList.innerHTML = "";
   for (const game of state.games) {
     const score = state.dayState.scores[game.id];
@@ -268,6 +295,7 @@ function renderWrapup(): void {
 
 async function openWrapup(): Promise<void> {
   await api().openWrapup();
+  document.body.classList.add("is-modal");
   renderWrapup();
   if (!wrapupEl.open) wrapupEl.showModal();
 }
@@ -286,11 +314,36 @@ async function refreshCookiesStatus(): Promise<void> {
 
 async function openCookies(): Promise<void> {
   await api().openCookiesDialog();
+  document.body.classList.add("is-modal");
   await refreshCookiesStatus();
   if (!cookiesEl.open) cookiesEl.showModal();
 }
 
+function wireRailHover(el: HTMLElement): void {
+  el.addEventListener("mouseenter", () => {
+    window.clearTimeout(leaveTimer);
+    el.classList.add("is-open");
+    void api().setRailHover(side, true);
+  });
+  el.addEventListener("mouseleave", () => {
+    window.clearTimeout(leaveTimer);
+    leaveTimer = window.setTimeout(() => {
+      if (document.body.classList.contains("is-modal")) return;
+      el.classList.remove("is-open");
+      void api().setRailHover(side, false);
+    }, 220);
+  });
+}
+
 function wireUi(): void {
+  if (side === "left") {
+    wireRailHover(railLeft);
+    return;
+  }
+
+  wireRailHover(railRight);
+  requestAnimationFrame(reportSize);
+
   document.getElementById("btn-min")!.addEventListener("click", () => {
     void api().minimize();
   });
@@ -304,12 +357,9 @@ function wireUi(): void {
     void api().reloadActive();
   });
   document.getElementById("btn-wrapup")!.addEventListener("click", async () => {
-    // Merge former Capture: pull clipboard into today's scores, then open wrap-up.
     const res = await api().captureClipboard();
     if (res.ok) showStatus("Captured share string");
-    else if (res.reason === "empty-clipboard") {
-      // Still open wrap-up — auto-share may already have scores
-    } else if (res.reason) {
+    else if (res.reason && res.reason !== "empty-clipboard") {
       showStatus("Capture skipped");
     }
     await openWrapup();
@@ -319,6 +369,7 @@ function wireUi(): void {
   });
   document.getElementById("cookies-cancel")!.addEventListener("click", async () => {
     cookiesEl.close();
+    document.body.classList.remove("is-modal");
     await api().closeCookiesDialog();
   });
   document.getElementById("cookies-example")!.addEventListener("click", async () => {
@@ -351,17 +402,19 @@ function wireUi(): void {
     showStatus(`Imported ${parts.join(" + ")}`);
     await refreshCookiesStatus();
     cookiesEl.close();
+    document.body.classList.remove("is-modal");
     await api().closeCookiesDialog();
   });
   cookiesEl.addEventListener("close", () => {
+    document.body.classList.remove("is-modal");
     void api().closeCookiesDialog();
   });
   document.getElementById("wrapup-cancel")!.addEventListener("click", async () => {
     wrapupEl.close();
+    document.body.classList.remove("is-modal");
     await api().closeWrapup();
   });
   document.getElementById("wrapup-copy")!.addEventListener("click", async () => {
-    // Flush comments from inputs
     if (state) {
       for (const game of state.games) {
         const input = document.getElementById(`comment-${game.id}`) as HTMLInputElement | null;
@@ -378,6 +431,7 @@ function wireUi(): void {
   });
 
   wrapupEl.addEventListener("close", () => {
+    document.body.classList.remove("is-modal");
     void api().closeWrapup();
   });
 }
@@ -388,12 +442,14 @@ async function boot(): Promise<void> {
   applyState(initial);
   api().onState((s: ShellState) => {
     applyState(s);
-    if (wrapupEl.open) renderWrapup();
+    if (side === "right" && wrapupEl.open) renderWrapup();
   });
-  api().onAllDone(() => {
-    showStatus("All games captured — opening wrap-up");
-    void openWrapup();
-  });
+  if (side === "right") {
+    api().onAllDone(() => {
+      showStatus("All games captured — opening wrap-up");
+      void openWrapup();
+    });
+  }
 }
 
 void boot();

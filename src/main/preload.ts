@@ -29,6 +29,10 @@ const api = {
   openCookiesDialog: () => ipcRenderer.invoke("shell:open-cookies-dialog"),
   closeCookiesDialog: () => ipcRenderer.invoke("shell:close-cookies-dialog"),
   reimportIdentity: () => ipcRenderer.invoke("shell:reimport-identity"),
+  setRailHover: (side: "left" | "right", hovered: boolean) =>
+    ipcRenderer.invoke("shell:rail-hover", side, hovered),
+  reportRailSize: (side: "left" | "right", height: number) =>
+    ipcRenderer.invoke("shell:rail-size", side, height),
   onState: (cb: (state: unknown) => void) => {
     const handler = (_: unknown, state: unknown) => cb(state);
     ipcRenderer.on("shell:state", handler);

@@ -10,40 +10,48 @@
     <title>DLE Scores</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body>
-    <header id="chrome" class="chrome">
-      <div class="tabs" id="tabs" role="tablist"></div>
-      <div class="chrome-actions">
-        <button
-          type="button"
-          id="btn-wrapup"
-          class="tool-btn tool-btn--accent tool-btn--ghost"
-          title="Capture clipboard for this game, then open wrap-up"
-        >
-          Wrap-up
-        </button>
-        <button
-          type="button"
-          id="btn-cookies"
-          class="win-btn"
-          title="Settings — import cookies / localStorage"
-          aria-label="Settings"
-        >
-          <svg class="cog-icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.55-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.37.3.6.22l2.39-.96c.5.39 1.04.7 1.62.94l.36 2.54c.05.24.26.42.5.42h3.84c.24 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.55 1.62-.94l2.39.96c.23.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"
-            />
-          </svg>
-        </button>
-        <button type="button" id="btn-reload" class="win-btn" title="Reload tab" aria-label="Reload">↻</button>
-        <div class="win-controls">
-          <button type="button" id="btn-min" class="win-btn" title="Minimize" aria-label="Minimize">─</button>
-          <button type="button" id="btn-mode" class="win-btn" title="Windowed / maximized" aria-label="Toggle window mode">▢</button>
-          <button type="button" id="btn-close" class="win-btn win-btn--close" title="Close" aria-label="Close">✕</button>
+  <body class="rail-body">
+    <!-- Left rail: vertical tab stack (peek / hover-reveal) -->
+    <aside id="rail-left" class="rail rail--left" hidden>
+      <div class="rail-panel rail-panel--tabs" id="tabs" role="tablist" aria-label="Games"></div>
+    </aside>
+
+    <!-- Right rail: tools + window controls (two groups, gap between) -->
+    <aside id="rail-right" class="rail rail--right" hidden>
+      <div class="rail-stack">
+        <div class="rail-panel rail-panel--tools" id="tools">
+          <button
+            type="button"
+            id="btn-wrapup"
+            class="rail-btn rail-btn--accent"
+            title="Capture clipboard, then open wrap-up"
+            aria-label="Wrap-up"
+          >
+            ⌁
+          </button>
+          <button
+            type="button"
+            id="btn-cookies"
+            class="rail-btn"
+            title="Settings — import cookies / localStorage"
+            aria-label="Settings"
+          >
+            <svg class="cog-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.55-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32c.12.22.37.3.6.22l2.39-.96c.5.39 1.04.7 1.62.94l.36 2.54c.05.24.26.42.5.42h3.84c.24 0 .45-.18.5-.42l.36-2.54c.59-.24 1.13-.55 1.62-.94l2.39.96c.23.08.48 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"
+              />
+            </svg>
+          </button>
+          <button type="button" id="btn-reload" class="rail-btn" title="Reload tab" aria-label="Reload">↻</button>
+        </div>
+        <div class="rail-panel rail-panel--win" id="win">
+          <button type="button" id="btn-min" class="rail-btn" title="Minimize" aria-label="Minimize">─</button>
+          <button type="button" id="btn-mode" class="rail-btn" title="Windowed / maximized" aria-label="Toggle window mode">▢</button>
+          <button type="button" id="btn-close" class="rail-btn rail-btn--close" title="Close" aria-label="Close">✕</button>
         </div>
       </div>
-    </header>
+    </aside>
 
     <div id="status" class="status" hidden></div>
 

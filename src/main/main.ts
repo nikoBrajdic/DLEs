@@ -49,10 +49,15 @@ function bootLog(msg: string): void {
   }
 }
 
-const TAB_BAR_HEIGHT = 48;
 const CLIPBOARD_POLL_MS = 700;
 const DONE_POLL_MS = 1800;
 const AUTO_SHARE_COOLDOWN_MS = 8000;
+/** Collapsed rail: only tab/button tips stick into the window. */
+const RAIL_PEEK = 10;
+const RAIL_LEFT_W = 56;
+const RAIL_RIGHT_W = 52;
+const RAIL_LEFT_H_DEFAULT = 292;
+const RAIL_RIGHT_H_DEFAULT = 220;
 
 /** Overlay scrollbars for game pages (transparent gutter, thumb on scroll/hover). */
 const GAME_SCROLLBAR_CSS = `
@@ -100,13 +105,15 @@ function applyBrowserZoom(wc: Electron.WebContents): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
-/**
- * Translucent shell painted above game views.
- * Normally only the top chrome strip (so clicks reach the game);
- * expands to full window while wrap-up / settings dialogs are open.
- */
-let shellView: BrowserView | null = null;
-let shellExpanded = false;
+/** Left peek rail (game tabs). Right peek rail (tools + window controls + dialogs). */
+let leftRail: BrowserView | null = null;
+let rightRail: BrowserView | null = null;
+let leftRailHover = false;
+let rightRailHover = false;
+/** Right rail goes full-window while wrap-up / settings dialogs are open. */
+let modalOpen = false;
+let leftRailHeight = RAIL_LEFT_H_DEFAULT;
+let rightRailHeight = RAIL_RIGHT_H_DEFAULT;
 let games: GameConfig[] = [];
 let dayState: DayState;
 let activeGameId: string | null = null;
@@ -123,20 +130,34 @@ const localStorageInjected = new Set<string>();
 const consentTimers = new Map<string, NodeJS.Timeout>();
 const consentDismissed = new Set<string>();
 
-function shellWc(): Electron.WebContents | null {
-  if (shellView && !shellView.webContents.isDestroyed()) {
-    return shellView.webContents;
-  }
-  return mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+function shellTargets(): Electron.WebContents[] {
+  const out: Electron.WebContents[] = [];
+  if (leftRail && !leftRail.webContents.isDestroyed()) out.push(leftRail.webContents);
+  if (rightRail && !rightRail.webContents.isDestroyed()) out.push(rightRail.webContents);
+  return out;
 }
 
-function raiseShell(): void {
-  if (!mainWindow || !shellView) return;
+function raiseRails(): void {
+  if (!mainWindow) return;
   try {
-    mainWindow.setTopBrowserView(shellView);
+    if (leftRail) mainWindow.setTopBrowserView(leftRail);
+    if (rightRail) mainWindow.setTopBrowserView(rightRail);
   } catch {
-    // view may not be attached yet
+    // views may not be attached yet
   }
+}
+
+function makeRailView(): BrowserView {
+  return new BrowserView({
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      zoomFactor: 1,
+      backgroundThrottling: false,
+    },
+  });
 }
 
 function injectGameScrollbars(wc: Electron.WebContents): void {
@@ -183,25 +204,20 @@ function createWindow(): void {
     },
   });
 
-  // Host window is empty — UI lives in the overlay shell BrowserView.
+  // Host window is empty — chrome lives in left/right peek rails.
   void mainWindow.loadURL(
     "data:text/html,<html><body style='margin:0;background:#1a1d23'></body></html>"
   );
 
-  shellView = new BrowserView({
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false,
-      zoomFactor: 1,
-      backgroundThrottling: false,
-    },
-  });
-  mainWindow.addBrowserView(shellView);
-  bootLog(`loading shell ${rendererHtml()}`);
-  void shellView.webContents.loadFile(rendererHtml());
-  applyBrowserZoom(shellView.webContents);
+  leftRail = makeRailView();
+  rightRail = makeRailView();
+  mainWindow.addBrowserView(leftRail);
+  mainWindow.addBrowserView(rightRail);
+  bootLog(`loading rails ${rendererHtml()}`);
+  void leftRail.webContents.loadFile(rendererHtml(), { query: { rail: "left" } });
+  void rightRail.webContents.loadFile(rendererHtml(), { query: { rail: "right" } });
+  applyBrowserZoom(leftRail.webContents);
+  applyBrowserZoom(rightRail.webContents);
 
   // ready-to-show is preferred; also force-show on did-finish-load so we never
   // stay invisible (paintWhenInitiallyHidden:false previously blocked show).
@@ -212,7 +228,7 @@ function createWindow(): void {
     showMainWindow();
   };
   mainWindow.once("ready-to-show", reveal);
-  shellView.webContents.once("did-finish-load", reveal);
+  rightRail.webContents.once("did-finish-load", reveal);
   setTimeout(reveal, 1500);
 
   mainWindow.on("resize", () => layoutViews());
@@ -241,7 +257,8 @@ function createWindow(): void {
   mainWindow.on("closed", () => {
     stopWatchers();
     views.clear();
-    shellView = null;
+    leftRail = null;
+    rightRail = null;
     mainWindow = null;
   });
 }
@@ -249,7 +266,7 @@ function createWindow(): void {
 function layoutViews(): void {
   if (!mainWindow) return;
   const [width, height] = mainWindow.getContentSize();
-  // Games fill the window; translucent chrome overlaps the top edge.
+  // Games fill the entire window; rails only cover their peek/expanded strips.
   const gameBounds = { x: 0, y: 0, width, height };
   for (const [id, view] of views) {
     if (id === activeGameId) {
@@ -259,17 +276,39 @@ function layoutViews(): void {
       view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
   }
-  if (shellView) {
-    // Full window only for modals — otherwise chrome strip so games stay clickable.
-    const shellH = shellExpanded ? height : TAB_BAR_HEIGHT;
-    shellView.setBounds({ x: 0, y: 0, width, height: shellH });
-    shellView.setAutoResize({ width: true, height: false });
-    raiseShell();
+
+  if (modalOpen && rightRail) {
+    // Dialogs live on the right rail — take over the window while open.
+    if (leftRail) leftRail.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    rightRail.setBounds({ x: 0, y: 0, width, height });
+    rightRail.setAutoResize({ width: true, height: true });
+    raiseRails();
+    return;
   }
+
+  if (leftRail) {
+    const w = leftRailHover ? RAIL_LEFT_W : RAIL_PEEK;
+    const h = Math.min(leftRailHeight, height);
+    const y = Math.max(0, Math.round((height - h) / 2));
+    leftRail.setBounds({ x: 0, y, width: w, height: h });
+    leftRail.setAutoResize({ width: false, height: false });
+  }
+  if (rightRail) {
+    const w = rightRailHover ? RAIL_RIGHT_W : RAIL_PEEK;
+    const h = Math.min(rightRailHeight, height);
+    const y = Math.max(0, Math.round((height - h) / 2));
+    rightRail.setBounds({ x: Math.max(0, width - w), y, width: w, height: h });
+    rightRail.setAutoResize({ width: false, height: false });
+  }
+  raiseRails();
 }
 
-function expandShell(expanded: boolean): void {
-  shellExpanded = expanded;
+function setModalOpen(open: boolean): void {
+  modalOpen = open;
+  if (!open) {
+    rightRailHover = false;
+    leftRailHover = false;
+  }
   layoutViews();
 }
 
@@ -436,18 +475,21 @@ function setActiveGame(gameId: string): void {
   activeGameId = gameId;
   ensureView(game);
   layoutViews();
-  raiseShell();
+  raiseRails();
   notifyShell();
 }
 
 function notifyShell(): void {
-  shellWc()?.send("shell:state", {
+  const payload = {
     games,
     dayState,
     activeGameId,
     windowMode,
     allDone: games.every((g) => dayState.scores[g.id]?.shareText),
-  });
+  };
+  for (const wc of shellTargets()) {
+    wc.send("shell:state", payload);
+  }
 }
 
 function captureShare(gameId: string, text: string, markDone = true): void {
@@ -470,7 +512,9 @@ function captureShare(gameId: string, text: string, markDone = true): void {
   bootLog(`captured ${gameId}: ${cleaned.split("\n")[0]}…`);
 
   if (games.every((g) => dayState.scores[g.id]?.shareText)) {
-    shellWc()?.send("shell:all-done");
+    for (const wc of shellTargets()) {
+      wc.send("shell:all-done");
+    }
   }
 }
 
@@ -697,18 +741,40 @@ function registerIpc(): void {
   ipcMain.handle("shell:open-wrapup", () => {
     dayState.wrapUpOpened = true;
     saveDayState(dayState);
-    expandShell(true);
+    setModalOpen(true);
     hideGameViews();
     notifyShell();
     return dayState;
   });
 
   ipcMain.handle("shell:close-wrapup", () => {
-    expandShell(false);
+    setModalOpen(false);
     layoutViews();
     notifyShell();
     return true;
   });
+
+  ipcMain.handle(
+    "shell:rail-hover",
+    (_e, side: "left" | "right", hovered: boolean) => {
+      if (modalOpen) return false;
+      if (side === "left") leftRailHover = Boolean(hovered);
+      else rightRailHover = Boolean(hovered);
+      layoutViews();
+      return true;
+    }
+  );
+
+  ipcMain.handle(
+    "shell:rail-size",
+    (_e, side: "left" | "right", height: number) => {
+      const h = Math.max(60, Math.min(800, Math.round(Number(height) || 0)));
+      if (side === "left") leftRailHeight = h;
+      else rightRailHeight = h;
+      layoutViews();
+      return true;
+    }
+  );
 
   ipcMain.handle("shell:reload-active", () => {
     if (!activeGameId) return false;
@@ -775,13 +841,13 @@ function registerIpc(): void {
   });
 
   ipcMain.handle("shell:open-cookies-dialog", () => {
-    expandShell(true);
+    setModalOpen(true);
     hideGameViews();
     return true;
   });
 
   ipcMain.handle("shell:close-cookies-dialog", () => {
-    expandShell(false);
+    setModalOpen(false);
     layoutViews();
     return true;
   });
@@ -847,7 +913,7 @@ if (!gotLock) {
       const onShellReady = () => {
         if (shellBooted) return;
         shellBooted = true;
-        bootLog("shell did-finish-load");
+        bootLog("rails did-finish-load");
         const first =
           games.find((g) => shouldPreload(g)) ?? games[0];
         if (first) setActiveGame(first.id);
@@ -857,7 +923,7 @@ if (!gotLock) {
           }
         }
         layoutViews();
-        raiseShell();
+        raiseRails();
         notifyShell();
         bootLog(
           `preloaded: ${games
@@ -869,8 +935,9 @@ if (!gotLock) {
             .join(", ") || "none"}`
         );
       };
-      shellView?.webContents.once("did-finish-load", onShellReady);
-      if (shellView && !shellView.webContents.isLoading()) onShellReady();
+      const waitFor = rightRail?.webContents ?? leftRail?.webContents;
+      waitFor?.once("did-finish-load", onShellReady);
+      if (waitFor && !waitFor.isLoading()) onShellReady();
     } catch (err) {
       bootLog(`startup failure: ${(err as Error)?.stack || err}`);
       dialog.showErrorBox("DLE Scores failed to start", String(err));
