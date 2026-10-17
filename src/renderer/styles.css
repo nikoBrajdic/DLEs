@@ -232,7 +232,8 @@ body.is-modal .rail-panel--tabs {
   color: #fff;
 }
 
-.cog-icon {
+.cog-icon,
+.share-icon {
   display: block;
 }
 
