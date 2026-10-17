@@ -237,24 +237,23 @@ export function ingestManualLocalStorageText(raw: string): {
   };
 }
 
+function bareHost(input: string): string {
+  try {
+    return new URL(input).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    return input.replace(/^www\./, "").replace(/^\./, "").toLowerCase();
+  }
+}
+
 export function localStorageForOrigin(origin: string): Record<string, string> {
   const dump = loadLocalStorageDump();
   const want = origin.replace(/\/$/, "");
   if (dump[want]) return dump[want];
   // fuzzy: match by hostname
-  let host = "";
-  try {
-    host = new URL(want).hostname.replace(/^www\./, "");
-  } catch {
-    host = want;
-  }
+  const host = bareHost(want);
   for (const [o, map] of Object.entries(dump)) {
-    try {
-      const h = new URL(o).hostname.replace(/^www\./, "");
-      if (h === host) return map;
-    } catch {
-      if (o.includes(host)) return map;
-    }
+    const h = bareHost(o);
+    if (h === host || o.includes(host)) return map;
   }
   return {};
 }
@@ -268,8 +267,8 @@ function originForDomain(domain: string): string | null {
 }
 
 function hostMatches(cookieDomain: string, host: string): boolean {
-  const d = cookieDomain.replace(/^\./, "").toLowerCase();
-  const h = host.replace(/^www\./, "").toLowerCase();
+  const d = bareHost(cookieDomain);
+  const h = bareHost(host);
   return d === h || d.endsWith("." + h) || h.endsWith("." + d);
 }
 
@@ -508,17 +507,12 @@ async function applyCookiesFromDump(
   gameUrl: string,
   dump: CookieDump
 ): Promise<number> {
-  const host = new URL(gameUrl).hostname.replace(/^www\./, "");
+  const host = bareHost(gameUrl);
   let set = 0;
 
   // Prefer byUrl buckets that match this game
   for (const [url, cookies] of Object.entries(dump.byUrl || {})) {
-    let uHost = "";
-    try {
-      uHost = new URL(url).hostname.replace(/^www\./, "");
-    } catch {
-      uHost = url.replace(/^www\./, "");
-    }
+    const uHost = bareHost(url);
     if (!hostMatches(uHost, host) && !hostMatches(host, uHost)) continue;
     for (const c of cookies || []) {
       if (await setOneCookie(ses, gameUrl, c)) set += 1;

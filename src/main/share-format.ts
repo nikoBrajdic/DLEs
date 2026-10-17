@@ -48,12 +48,16 @@ function stripUrls(s: string): string {
     .trim();
 }
 
-/** `🎯 96 | … | ❌ - 261/490` */
-function sanitizeCentumth(text: string): string {
-  const lines = stripUrls(text)
+function normalizedLines(text: string): string[] {
+  return stripUrls(text)
     .split("\n")
     .map((l) => l.trim())
     .filter(Boolean);
+}
+
+/** `🎯 96 | … | ❌ - 261/490` */
+function sanitizeCentumth(text: string): string {
+  const lines = normalizedLines(text);
 
   let ranks = "";
   let total = "";
@@ -77,10 +81,7 @@ function sanitizeCentumth(text: string): string {
 
 /** `⭐⭐☆⭐☆ - 61% crowd sync` */
 function sanitizeMajority(text: string): string {
-  const lines = stripUrls(text)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  const lines = normalizedLines(text);
 
   let stars = "";
   let sync = "";
@@ -130,11 +131,7 @@ function sanitizeMaptap(text: string): string {
  * and wrap-up pastes get sucked into Size It Up.
  */
 function sanitizeMagnitudle(text: string): string {
-  const lines = stripUrls(text)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .filter((l) => !/^Size It Up\b/i.test(l));
+  const lines = normalizedLines(text).filter((l) => !/^Size It Up\b/i.test(l));
 
   const bars: string[] = [];
   let overall = "";
@@ -156,11 +153,7 @@ function sanitizeMagnitudle(text: string): string {
 
 /** Just the emoji grid. */
 function sanitizeTopfive(text: string): string {
-  const lines = stripUrls(text)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .filter((l) => !/^Top 5\b/i.test(l));
+  const lines = normalizedLines(text).filter((l) => !/^Top 5\b/i.test(l));
 
   const grid = lines.find(
     (l) => /^[🟥🟧🟨🟩🟦⬜⬛]+$/u.test(l.replace(/\s+/g, ""))
@@ -172,12 +165,7 @@ function sanitizeTopfive(text: string): string {
 
 /** Climb bars only (drop Trivmount # / SUMMIT / URL). */
 function sanitizeTrivmount(text: string): string {
-  const lines = stripUrls(text)
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-  for (const line of lines) {
+  for (const line of normalizedLines(text)) {
     if (/[🟧🟥⬛]/u.test(line) && !/Trivmount/i.test(line)) {
       const bars = line.replace(/[^🟧🟥⬛]/gu, "");
       if (bars.length >= 3) return bars;

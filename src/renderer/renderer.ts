@@ -289,11 +289,26 @@ function renderWrapup(): void {
   wireScrollFade(wrapupList);
 }
 
-async function openWrapup(): Promise<void> {
-  await api().openWrapup();
+async function openShellModal(
+  dialog: HTMLDialogElement,
+  openIpc: () => Promise<unknown>,
+  beforeShow?: () => void | Promise<void>
+): Promise<void> {
+  await openIpc();
   document.body.classList.add("is-modal");
-  renderWrapup();
-  if (!wrapupEl.open) wrapupEl.showModal();
+  await beforeShow?.();
+  if (!dialog.open) dialog.showModal();
+}
+
+function onShellModalClosed(closeIpc: () => Promise<unknown>): void {
+  document.body.classList.remove("is-modal");
+  void closeIpc();
+}
+
+async function openWrapup(): Promise<void> {
+  await openShellModal(wrapupEl, () => api().openWrapup(), () => {
+    renderWrapup();
+  });
 }
 
 async function refreshCookiesStatus(): Promise<void> {
@@ -309,10 +324,7 @@ async function refreshCookiesStatus(): Promise<void> {
 }
 
 async function openCookies(): Promise<void> {
-  await api().openCookiesDialog();
-  document.body.classList.add("is-modal");
-  await refreshCookiesStatus();
-  if (!cookiesEl.open) cookiesEl.showModal();
+  await openShellModal(cookiesEl, () => api().openCookiesDialog(), refreshCookiesStatus);
 }
 
 function wireRailHover(el: HTMLElement): void {
@@ -363,10 +375,8 @@ function wireUi(): void {
   document.getElementById("btn-cookies")!.addEventListener("click", () => {
     void openCookies();
   });
-  document.getElementById("cookies-cancel")!.addEventListener("click", async () => {
+  document.getElementById("cookies-cancel")!.addEventListener("click", () => {
     cookiesEl.close();
-    document.body.classList.remove("is-modal");
-    await api().closeCookiesDialog();
   });
   document.getElementById("cookies-example")!.addEventListener("click", async () => {
     cookiesInput.value = await api().cookiesExample();
@@ -398,17 +408,12 @@ function wireUi(): void {
     showStatus(`Imported ${parts.join(" + ")}`);
     await refreshCookiesStatus();
     cookiesEl.close();
-    document.body.classList.remove("is-modal");
-    await api().closeCookiesDialog();
   });
   cookiesEl.addEventListener("close", () => {
-    document.body.classList.remove("is-modal");
-    void api().closeCookiesDialog();
+    onShellModalClosed(() => api().closeCookiesDialog());
   });
-  document.getElementById("wrapup-cancel")!.addEventListener("click", async () => {
+  document.getElementById("wrapup-cancel")!.addEventListener("click", () => {
     wrapupEl.close();
-    document.body.classList.remove("is-modal");
-    await api().closeWrapup();
   });
   document.getElementById("wrapup-copy")!.addEventListener("click", async () => {
     if (state) {
@@ -427,8 +432,7 @@ function wireUi(): void {
   });
 
   wrapupEl.addEventListener("close", () => {
-    document.body.classList.remove("is-modal");
-    void api().closeWrapup();
+    onShellModalClosed(() => api().closeWrapup());
   });
 }
 

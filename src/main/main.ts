@@ -390,20 +390,23 @@ function layoutViews(): void {
     return;
   }
 
-  if (leftRail) {
-    const w = leftRailHover ? RAIL_LEFT_W : RAIL_PEEK;
-    const h = Math.min(leftRailHeight, height);
+  const placeRail = (
+    rail: BrowserView | null,
+    side: "left" | "right",
+    hovered: boolean,
+    contentH: number
+  ) => {
+    if (!rail) return;
+    const expanded = side === "left" ? RAIL_LEFT_W : RAIL_RIGHT_W;
+    const w = hovered ? expanded : RAIL_PEEK;
+    const h = Math.min(contentH, height);
     const y = Math.max(0, Math.round((height - h) / 2));
-    leftRail.setBounds({ x: 0, y, width: w, height: h });
-    leftRail.setAutoResize({ width: false, height: false });
-  }
-  if (rightRail) {
-    const w = rightRailHover ? RAIL_RIGHT_W : RAIL_PEEK;
-    const h = Math.min(rightRailHeight, height);
-    const y = Math.max(0, Math.round((height - h) / 2));
-    rightRail.setBounds({ x: Math.max(0, width - w), y, width: w, height: h });
-    rightRail.setAutoResize({ width: false, height: false });
-  }
+    const x = side === "left" ? 0 : Math.max(0, width - w);
+    rail.setBounds({ x, y, width: w, height: h });
+    rail.setAutoResize({ width: false, height: false });
+  };
+  placeRail(leftRail, "left", leftRailHover, leftRailHeight);
+  placeRail(rightRail, "right", rightRailHover, rightRailHeight);
   raiseRails();
 }
 
