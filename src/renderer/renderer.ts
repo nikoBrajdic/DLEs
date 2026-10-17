@@ -218,6 +218,13 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/** Display-only: ⬜/⬛ often tofu in Electron mono fonts — paint CSS squares instead. */
+function scoreTextHtml(raw: string): string {
+  return escapeHtml(raw)
+    .replace(/\u2B1C/g, '<span class="sq sq--w" aria-hidden="true"></span>')
+    .replace(/\u2B1B/g, '<span class="sq sq--k" aria-hidden="true"></span>');
+}
+
 function applyState(next: ShellState): void {
   state = next;
   if (side === "left") renderTabs();
@@ -259,7 +266,7 @@ function renderWrapup(): void {
     if (score?.shareText) {
       const pre = document.createElement("pre");
       pre.className = "score-text";
-      pre.textContent = score.shareText;
+      pre.innerHTML = scoreTextHtml(score.shareText);
       card.appendChild(pre);
     } else {
       const missing = document.createElement("p");
