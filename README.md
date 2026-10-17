@@ -56,12 +56,11 @@ If Linux Electron fails with `libnspr4.so: cannot open shared object file` and y
 
 ## Features
 
-- Borderless maximized window with visible game tabs
-- Custom top-right controls: minimize, windowed/maximized toggle, close
+- Borderless maximized window with left/right peek rails (game tabs + tools)
+- Window controls on the right rail: minimize, windowed/maximized toggle, close
 - One tab per game (config-driven)
-- Clipboard watch: when a game’s Share button copies text matching known patterns, the score is stored for today
-- Manual **Share** (clicks the game’s share control) and **Capture** (reads clipboard now)
-- **Wrap-up** dialog: each score + optional comment → **Copy for WhatsApp**
+- Auto-share when a game’s results UI appears; clipboard watch as backup
+- **Wrap-up** (captures clipboard first): each score + optional comment → **Copy for WhatsApp**
 - Persistence: `scores/YYYY-MM-DD.json` under Electron `userData`
 
 ## Manual cookies & localStorage (streaks / identity)
@@ -106,6 +105,6 @@ Done-signals are share/recap UI presence (polled) plus clipboard pattern match.
 
 ## Notes / blockers
 
-- Share button selectors break often; prefer clipboard patterns + the manual Share/Capture buttons.
+- Share button selectors break often; prefer `doneSelectors` + clipboard patterns (wrap-up also captures the clipboard).
 - MapTap and some WebGL games may be heavy under WSL; if a tab is blank, use Reload.
 - Electron needs a graphical session (`DISPLAY=:0` on WSLg).

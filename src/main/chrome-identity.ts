@@ -15,13 +15,13 @@ import fs from "fs";
 import path from "path";
 import { app, session, type Session } from "electron";
 
-export interface IdentityImportResult {
+interface IdentityImportResult {
   cookiesSet: number;
   dumpPath: string | null;
   errors: string[];
 }
 
-export type NormalizedCookie = {
+type NormalizedCookie = {
   name: string;
   value: string;
   domain?: string;
@@ -31,7 +31,7 @@ export type NormalizedCookie = {
   secure?: boolean;
 };
 
-export type CookieDump = {
+type CookieDump = {
   byUrl?: Record<string, NormalizedCookie[]>;
   errors?: string[];
   exportedAt?: string;
@@ -47,20 +47,20 @@ const GAME_ORIGINS: Record<string, string> = {
   "trivmount.com": "https://www.trivmount.com/",
 };
 
-export function dumpPath(): string {
+function dumpPath(): string {
   return path.join(app.getPath("userData"), "chrome-cookies.json");
 }
 
-export function manualCookiesPath(): string {
+function manualCookiesPath(): string {
   return path.join(app.getPath("userData"), "manual-cookies.json");
 }
 
-export function manualLocalStoragePath(): string {
+function manualLocalStoragePath(): string {
   return path.join(app.getPath("userData"), "manual-localstorage.json");
 }
 
 /** origin → key/value map */
-export type LocalStorageDump = Record<string, Record<string, string>>;
+type LocalStorageDump = Record<string, Record<string, string>>;
 
 /** Infer origin from well-known localStorage key prefixes. */
 function inferOriginFromKeys(keys: string[]): string | null {
@@ -83,7 +83,7 @@ function inferOriginFromKeys(keys: string[]): string | null {
  *   { "origin": " "localStorage": { ... } }
  * → { "origin": "https://…", "localStorage": { ... } }
  */
-export function repairLocalStorageJson(raw: string): string {
+function repairLocalStorageJson(raw: string): string {
   let text = raw.replace(/^\uFEFF/, "").trim();
   // Missing origin URL + missing comma: "origin": " "localStorage"
   text = text.replace(
@@ -98,7 +98,7 @@ export function repairLocalStorageJson(raw: string): string {
   return text;
 }
 
-export function parseLocalStorageInput(raw: string): {
+function parseLocalStorageInput(raw: string): {
   ok: boolean;
   dump: LocalStorageDump;
   errors: string[];
@@ -186,7 +186,7 @@ export function parseLocalStorageInput(raw: string): {
   return { ok: true, dump, errors };
 }
 
-export function saveLocalStorageDump(dump: LocalStorageDump): string {
+function saveLocalStorageDump(dump: LocalStorageDump): string {
   const file = manualLocalStoragePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(dump, null, 2), "utf8");
@@ -357,7 +357,7 @@ function parseHeaderMap(obj: Record<string, unknown>): CookieDump {
 /**
  * Accept several common cookie export shapes and normalize to CookieDump.
  */
-export function parseCookieInput(raw: string): CookieDump {
+function parseCookieInput(raw: string): CookieDump {
   const text = raw.replace(/^\uFEFF/, "").trim();
   if (!text) return { byUrl: {}, errors: ["empty input"] };
 
@@ -433,7 +433,7 @@ export function parseCookieInput(raw: string): CookieDump {
   return { byUrl: {}, errors: ["Unrecognized cookie format"] };
 }
 
-export function saveCookieDump(dump: CookieDump, file = manualCookiesPath()): string {
+function saveCookieDump(dump: CookieDump, file = manualCookiesPath()): string {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const payload: CookieDump = {
     ...dump,
@@ -503,7 +503,7 @@ async function setOneCookie(
   }
 }
 
-export async function applyCookiesFromDump(
+async function applyCookiesFromDump(
   ses: Session,
   gameUrl: string,
   dump: CookieDump

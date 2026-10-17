@@ -18,7 +18,6 @@ interface GameDayScore {
 interface DayState {
   date: string;
   scores: Record<string, GameDayScore>;
-  wrapUpOpened: boolean;
 }
 
 type WindowMode = "maximized" | "windowed" | "fullscreen";
@@ -29,7 +28,6 @@ interface ShellState {
   dayState: DayState;
   activeGameId: string | null;
   windowMode: WindowMode;
-  allDone: boolean;
 }
 
 interface DleApi {
@@ -42,7 +40,6 @@ interface DleApi {
     gameId?: string
   ) => Promise<{ ok: boolean; text?: string; reason?: string; assignedTo?: string }>;
   setComment: (gameId: string, comment: string) => Promise<DayState>;
-  setShareText: (gameId: string, shareText: string) => Promise<DayState>;
   copyWrapup: (payload: string) => Promise<boolean>;
   openWrapup: () => Promise<DayState>;
   closeWrapup: () => Promise<boolean>;
@@ -75,7 +72,6 @@ interface DleApi {
   }>;
   openCookiesDialog: () => Promise<boolean>;
   closeCookiesDialog: () => Promise<boolean>;
-  reimportIdentity: () => Promise<{ total: number }>;
   setRailHover: (side: RailSide, hovered: boolean) => Promise<boolean>;
   reportRailSize: (side: RailSide, height: number) => Promise<boolean>;
   onState: (cb: (state: ShellState) => void) => () => void;

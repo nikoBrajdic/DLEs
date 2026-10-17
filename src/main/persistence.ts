@@ -54,13 +54,12 @@ export function loadDayState(games: GameConfig[]): DayState {
   const state: DayState = {
     date,
     scores,
-    wrapUpOpened: existing?.wrapUpOpened ?? false,
   };
   if (dirty) saveDayState(state);
   return state;
 }
 
-export function saveDayState(state: DayState): void {
+function saveDayState(state: DayState): void {
   const file = statePath(state.date);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(state, null, 2), "utf8");

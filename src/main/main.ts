@@ -12,7 +12,6 @@ import path from "path";
 import { loadGamesConfig } from "./games-config";
 import {
   loadDayState,
-  saveDayState,
   updateGameScore,
 } from "./persistence";
 import {
@@ -590,7 +589,6 @@ function notifyShell(): void {
     dayState,
     activeGameId,
     windowMode,
-    allDone: games.every((g) => dayState.scores[g.id]?.shareText),
   };
   for (const wc of shellTargets()) {
     wc.send("shell:state", payload);
@@ -758,7 +756,6 @@ function registerIpc(): void {
     dayState,
     activeGameId,
     windowMode,
-    allDone: games.every((g) => dayState.scores[g.id]?.shareText),
   }));
 
   ipcMain.handle("shell:select-tab", (_e, gameId: string) => {
@@ -830,25 +827,13 @@ function registerIpc(): void {
     }
   );
 
-  ipcMain.handle(
-    "shell:set-share-text",
-    (_e, gameId: string, shareText: string) => {
-      captureShare(gameId, shareText);
-      return dayState;
-    }
-  );
-
   ipcMain.handle("shell:copy-wrapup", (_e, payload: string) => {
     clipboard.writeText(payload);
     lastClipboard = payload;
-    dayState.wrapUpOpened = true;
-    saveDayState(dayState);
     return true;
   });
 
   ipcMain.handle("shell:open-wrapup", () => {
-    dayState.wrapUpOpened = true;
-    saveDayState(dayState);
     setModalOpen(true);
     hideGameViews();
     notifyShell();
@@ -888,20 +873,6 @@ function registerIpc(): void {
     if (!activeGameId) return false;
     views.get(activeGameId)?.webContents.reload();
     return true;
-  });
-
-  ipcMain.handle("shell:click-share", async (_e, gameId?: string) => {
-    const id = gameId || activeGameId;
-    if (!id) return { ok: false };
-    const game = games.find((g) => g.id === id);
-    if (!game) return { ok: false };
-    autoShareAt.delete(id);
-    await autoShareIfNeeded(game);
-    return { ok: Boolean(dayState.scores[id]?.shareText) };
-  });
-
-  ipcMain.handle("shell:reimport-identity", async () => {
-    return reimportAllIdentity();
   });
 
   ipcMain.handle("shell:cookies-example", () => exampleManualCookieJson());

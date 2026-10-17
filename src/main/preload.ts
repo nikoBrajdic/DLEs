@@ -10,15 +10,11 @@ const api = {
     ipcRenderer.invoke("shell:capture-clipboard", gameId),
   setComment: (gameId: string, comment: string) =>
     ipcRenderer.invoke("shell:set-comment", gameId, comment),
-  setShareText: (gameId: string, shareText: string) =>
-    ipcRenderer.invoke("shell:set-share-text", gameId, shareText),
   copyWrapup: (payload: string) =>
     ipcRenderer.invoke("shell:copy-wrapup", payload),
   openWrapup: () => ipcRenderer.invoke("shell:open-wrapup"),
   closeWrapup: () => ipcRenderer.invoke("shell:close-wrapup"),
   reloadActive: () => ipcRenderer.invoke("shell:reload-active"),
-  clickShare: (gameId?: string) =>
-    ipcRenderer.invoke("shell:click-share", gameId),
   cookiesExample: () => ipcRenderer.invoke("shell:cookies-example"),
   cookiesStatus: () => ipcRenderer.invoke("shell:cookies-status"),
   importCookiesText: (raw: string) =>
@@ -28,7 +24,6 @@ const api = {
   localStorageStatus: () => ipcRenderer.invoke("shell:localstorage-status"),
   openCookiesDialog: () => ipcRenderer.invoke("shell:open-cookies-dialog"),
   closeCookiesDialog: () => ipcRenderer.invoke("shell:close-cookies-dialog"),
-  reimportIdentity: () => ipcRenderer.invoke("shell:reimport-identity"),
   setRailHover: (side: "left" | "right", hovered: boolean) =>
     ipcRenderer.invoke("shell:rail-hover", side, hovered),
   reportRailSize: (side: "left" | "right", height: number) =>
@@ -46,5 +41,3 @@ const api = {
 };
 
 contextBridge.exposeInMainWorld("dle", api);
-
-export type DleApi = typeof api;

@@ -9,7 +9,6 @@ export interface GameConfig {
   shareButtonSelector: string;
   doneSelectors: string[];
   clipboardPatterns: string[];
-  notes?: string;
 }
 
 export interface GamesFile {
@@ -27,7 +26,6 @@ export interface GameDayScore {
 export interface DayState {
   date: string;
   scores: Record<string, GameDayScore>;
-  wrapUpOpened: boolean;
 }
 
 export type WindowMode = "maximized" | "windowed" | "fullscreen";
