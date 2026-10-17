@@ -11,14 +11,19 @@ for (const file of ["index.html", "styles.css"]) {
   fs.copyFileSync(path.join(srcStatic, file), path.join(destStatic, file));
 }
 
-const iconsSrc = path.join(srcStatic, "icons");
-const iconsDest = path.join(destStatic, "icons");
-if (fs.existsSync(iconsSrc)) {
-  fs.mkdirSync(iconsDest, { recursive: true });
-  for (const name of fs.readdirSync(iconsSrc)) {
-    fs.copyFileSync(path.join(iconsSrc, name), path.join(iconsDest, name));
+function copyDir(src, dest) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  for (const name of fs.readdirSync(src)) {
+    const from = path.join(src, name);
+    const to = path.join(dest, name);
+    if (fs.statSync(from).isDirectory()) copyDir(from, to);
+    else fs.copyFileSync(from, to);
   }
 }
+
+copyDir(path.join(srcStatic, "icons"), path.join(destStatic, "icons"));
+copyDir(path.join(srcStatic, "fonts"), path.join(destStatic, "fonts"));
 
 const configSrc = path.join(root, "config");
 const configDest = path.join(root, "dist", "config");
