@@ -52,7 +52,7 @@ const CONSENT_CLICK_JS = `
 })()
 `;
 
-export type FrameRunner = {
+type FrameRunner = {
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
 };
 

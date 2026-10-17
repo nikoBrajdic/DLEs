@@ -188,23 +188,7 @@ function sanitizeTrivmount(text: string): string {
   return stripUrls(text);
 }
 
-/**
- * Build the full WhatsApp paste from per-game sanitized blocks + comments.
- */
-export function buildWhatsAppWrapup(
-  sections: Array<{ shareText: string | null; comment: string }>
-): string {
-  const blocks: string[] = [];
-  for (const s of sections) {
-    const body = (s.shareText || "").trim();
-    if (!body) continue;
-    const comment = (s.comment || "").trim();
-    blocks.push(comment ? `${body}\n${comment}` : body);
-  }
-  return blocks.join("\n\n") + (blocks.length ? "\n" : "");
-}
-
-/** True when clipboard looks like our multi-game WhatsApp paste (donot re-ingest). */
+/** True when clipboard looks like our multi-game WhatsApp paste (do not re-ingest). */
 export function looksLikeWhatsAppWrapup(text: string): boolean {
   const blocks = text
     .replace(/\r\n/g, "\n")
@@ -219,23 +203,3 @@ export function looksLikeWhatsAppWrapup(text: string): boolean {
       blocks.filter((b) => /[🟥🟧🟨🟩🟦⬜⬛⭐☆🎯🔥]/u.test(b)).length >= 2)
   );
 }
-
-/** Illustrative full-day paste (comments optional under each block). */
-export const EXAMPLE_WHATSAPP_WRAPUP = `🎯 96 | 🔵 85 | 🟢 58 | 🟡 22 | ❌ - 261/490
-felt lucky on the deep cuts
-
-⭐⭐☆⭐☆ - 61% crowd sync
-
-100🎯 90🎉 97🔥 85🌟 63🤨 - 828
-
-🟥🟥🟥🟥⬜ 80
-🟥🟥🟥⬜⬜ 62
-🟥🟥🟥🟥🟥 95
-🟥🟥🟥🟥⬜ 78
-🟥🟥🟥⬜⬜ 97
-Overall Score 412
-
-🟥🟧🟨🟩🟦
-
-🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧
-`;

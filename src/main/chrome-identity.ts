@@ -3,8 +3,7 @@
  *
  * Chrome App-Bound Encryption blocks reading the browser profile from the app.
  * Use the in-app Cookies dialog (or drop JSON under userData) — see
- * IMPORT-BROWSER-IDENTITY.md. The optional tools/chrome-dump script is a
- * best-effort fallback that usually fails under modern Chrome.
+ * IMPORT-BROWSER-IDENTITY.md.
  *
  * Accepted shapes:
  * 1) App dump: { byUrl: { "https://host/": [ {name,value,domain,path,secure,expires} ] } }
@@ -14,8 +13,6 @@
  */
 import fs from "fs";
 import path from "path";
-import os from "os";
-import { spawn } from "child_process";
 import { app, session, type Session } from "electron";
 
 export interface IdentityImportResult {
@@ -260,105 +257,6 @@ export function localStorageForOrigin(origin: string): Record<string, string> {
     }
   }
   return {};
-}
-
-function findPython(): string | null {
-  if (process.platform === "win32") {
-    const candidates = [
-      "C:\\Python314\\python.exe",
-      "C:\\Python313\\python.exe",
-      "C:\\Python312\\python.exe",
-      path.join(
-        process.env["LOCALAPPDATA"] || "",
-        "Programs",
-        "Python",
-        "Python314",
-        "python.exe"
-      ),
-      "py.exe",
-      "python.exe",
-    ];
-    for (const c of candidates) {
-      if (c.endsWith(".exe") && c.includes("\\") && !fs.existsSync(c)) continue;
-      return c;
-    }
-  }
-  return "python3";
-}
-
-function findDumpScript(): string | null {
-  const candidates = [
-    path.join(process.resourcesPath || "", "chrome-dump", "dump-cookies.py"),
-    path.join(app.getAppPath(), "tools", "chrome-dump", "dump-cookies.py"),
-    path.join(process.cwd(), "tools", "chrome-dump", "dump-cookies.py"),
-    path.join(__dirname, "..", "..", "tools", "chrome-dump", "dump-cookies.py"),
-  ];
-  return candidates.find((p) => p && fs.existsSync(p)) ?? null;
-}
-
-/**
- * Run the Chrome cookie dump without freezing Electron's UI thread.
- * (spawnSync used to block the main process mid-splash present on Windows.)
- */
-export function runChromeCookieDump(
-  log: (m: string) => void
-): Promise<string | null> {
-  const script = findDumpScript();
-  const out = dumpPath();
-  if (!script) {
-    log("chrome dump script missing — skip auto cookie import");
-    return Promise.resolve(fs.existsSync(out) ? out : null);
-  }
-  const py = findPython();
-  if (!py) {
-    log("python not found — skip cookie dump");
-    return Promise.resolve(fs.existsSync(out) ? out : null);
-  }
-  const args = py.endsWith("py.exe") ? ["-3", script, out] : [script, out];
-  return new Promise((resolve) => {
-    let settled = false;
-    const finish = (result: string | null) => {
-      if (settled) return;
-      settled = true;
-      resolve(result);
-    };
-    const child = spawn(py, args, {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stderr = "";
-    let stdout = "";
-    child.stderr?.on("data", (chunk: Buffer | string) => {
-      stderr += String(chunk);
-    });
-    child.stdout?.on("data", (chunk: Buffer | string) => {
-      stdout += String(chunk);
-    });
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        // ignore
-      }
-      log("cookie dump timed out");
-      finish(fs.existsSync(out) ? out : null);
-    }, 120000);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      log(`cookie dump failed: ${err}`);
-      finish(fs.existsSync(out) ? out : null);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code !== 0) {
-        log(`cookie dump failed: ${stderr || stdout || `exit ${code}`}`);
-        finish(fs.existsSync(out) ? out : null);
-        return;
-      }
-      log(`cookie dump ok → ${out}`);
-      finish(out);
-    });
-  });
 }
 
 function originForDomain(domain: string): string | null {
@@ -703,12 +601,6 @@ export function ingestManualCookieText(raw: string): {
   return { ok: true, file, cookieCount, origins, errors, dump };
 }
 
-export async function readChromeLocalStorage(
-  origin: string
-): Promise<Record<string, string>> {
-  return localStorageForOrigin(origin);
-}
-
 export async function injectLocalStorage(
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>,
   entries: Record<string, string>
@@ -729,19 +621,6 @@ export async function injectLocalStorage(
   } catch {
     return 0;
   }
-}
-
-export function chromeUserDataHint(): string {
-  if (process.platform === "win32") {
-    return path.join(
-      process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local"),
-      "Google",
-      "Chrome",
-      "User Data",
-      "Default"
-    );
-  }
-  return "(chrome profile)";
 }
 
 export function exampleManualCookieJson(): string {

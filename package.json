@@ -39,13 +39,6 @@
       "config/**/*",
       "package.json"
     ],
-    "extraResources": [
-      {
-        "from": "tools/chrome-dump",
-        "to": "chrome-dump",
-        "filter": ["**/*"]
-      }
-    ],
     "asar": true,
     "npmRebuild": false,
     "win": {

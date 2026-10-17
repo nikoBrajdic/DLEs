@@ -29,7 +29,7 @@ import {
   injectLocalStorage,
   loadBestCookieDump,
   loadLocalStorageDump,
-  readChromeLocalStorage,
+  localStorageForOrigin,
 } from "./chrome-identity";
 import { tryDismissConsent } from "./consent-dismiss";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
@@ -196,16 +196,15 @@ async function showSplash(): Promise<void> {
     minimizable: false,
     fullscreenable: false,
     frame: false,
-    transparent: false,
-    // Win11 rounded frameless windows leave unpainted transparent regions.
+    // Transparent so CSS border-radius: 10px can clip the corners.
+    transparent: true,
     roundedCorners: false,
-    // thickFrame:false causes incomplete client paints on Win11.
     thickFrame: true,
     hasShadow: true,
     show: false,
     alwaysOnTop: true,
     skipTaskbar: false,
-    backgroundColor: "#1c1f26",
+    backgroundColor: "#00000000",
     paintWhenInitiallyHidden: true,
     webPreferences: {
       contextIsolation: true,
@@ -239,33 +238,18 @@ async function showSplash(): Promise<void> {
   }
 
   if (!splashWindow || splashWindow.isDestroyed()) return;
-  // Force a solid opaque present of the full client area.
-  splashWindow.setBackgroundColor("#1c1f26");
   splashWindow.setSize(720, 480);
   splashWindow.show();
   splashWindow.focus();
   try {
     await splashWindow.webContents.executeJavaScript(
-      `(() => new Promise((r) => {
-        document.documentElement.style.background = "#1c1f26";
-        document.body.style.background = "#1c1f26";
-        const fill = document.querySelector(".fill");
-        if (fill) {
-          fill.style.position = "fixed";
-          fill.style.inset = "0";
-          fill.style.width = "100vw";
-          fill.style.height = "100vh";
-          fill.style.background = "#1c1f26";
-        }
-        requestAnimationFrame(() => requestAnimationFrame(r));
-      }))()`,
+      `(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))()`,
       true
     );
   } catch {
     await sleep(50);
   }
-  // Extra present frames so DWM finishes the full opaque surface.
-  await sleep(200);
+  await sleep(120);
   splashShownAt = Date.now();
   bootLog("splash painted");
 }
@@ -556,7 +540,7 @@ function ensureView(game: GameConfig): BrowserView {
     void (async () => {
       try {
         const origin = new URL(game.url).origin;
-        const ls = await readChromeLocalStorage(origin);
+        const ls = localStorageForOrigin(origin);
         if (!Object.keys(ls).length) return;
         localStorageInjected.add(game.id);
         const n = await injectLocalStorage(

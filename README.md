@@ -66,7 +66,7 @@ If Linux Electron fails with `libnspr4.so: cannot open shared object file` and y
 
 ## Manual cookies & localStorage (streaks / identity)
 
-Automatic Chrome import often fails (App-Bound Encryption). Step-by-step:
+Chrome blocks automatic profile reads (App-Bound Encryption), so import is manual. Step-by-step:
 
 → **[IMPORT-BROWSER-IDENTITY.md](IMPORT-BROWSER-IDENTITY.md)** (also in the Project store as `docs/import-browser-identity.md`)
 
