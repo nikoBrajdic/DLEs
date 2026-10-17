@@ -529,17 +529,21 @@ async function setOneCookie(
   const domain = (c.domain || hostFallback).replace(/^\./, "");
   const secure = c.secure !== false;
   const pathName = c.path || "/";
+  // Chromium requires SameSite=None (+ Secure) for many CMP / ad cookies.
+  const sameSite = secure ? ("no_restriction" as const) : ("lax" as const);
+  const expirationDate =
+    typeof c.expires === "number" && c.expires > 0 ? c.expires : undefined;
   try {
     await ses.cookies.set({
       url: `${secure ? "https" : "http"}://${domain}${pathName}`,
       name: c.name,
       value: String(c.value),
-      domain: c.domain || domain,
+      domain: c.domain?.startsWith(".") ? c.domain : domain,
       path: pathName,
       secure,
       httpOnly: Boolean(c.httpOnly),
-      expirationDate:
-        typeof c.expires === "number" && c.expires > 0 ? c.expires : undefined,
+      sameSite,
+      expirationDate,
     });
     return true;
   } catch {
@@ -551,6 +555,8 @@ async function setOneCookie(
         path: pathName,
         secure,
         httpOnly: Boolean(c.httpOnly),
+        sameSite,
+        expirationDate,
       });
       return true;
     } catch {

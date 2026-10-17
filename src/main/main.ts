@@ -32,6 +32,7 @@ import {
   readChromeLocalStorage,
   runChromeCookieDump,
 } from "./chrome-identity";
+import { tryDismissConsent } from "./consent-dismiss";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
 
 function bootLog(msg: string): void {
@@ -76,6 +77,9 @@ let doneTimers = new Map<string, NodeJS.Timeout>();
 const autoShareAt = new Map<string, number>();
 const identityImported = new Set<string>();
 const localStorageInjected = new Set<string>();
+/** Per-game consent auto-dismiss timers (CMP banners). */
+const consentTimers = new Map<string, NodeJS.Timeout>();
+const consentDismissed = new Set<string>();
 
 function rendererHtml(): string {
   return path.join(__dirname, "..", "renderer", "index.html");
@@ -235,13 +239,50 @@ function hideGameViews(): void {
   }
 }
 
+function collectFrames(wc: Electron.WebContents): Electron.WebFrameMain[] {
+  try {
+    const main = wc.mainFrame;
+    return [main, ...main.framesInSubtree];
+  } catch {
+    return [];
+  }
+}
+
+async function dismissConsentOnce(gameId: string, wc: Electron.WebContents): Promise<boolean> {
+  if (consentDismissed.has(gameId) || wc.isDestroyed()) return false;
+  const hit = await tryDismissConsent(collectFrames(wc));
+  if (hit) {
+    consentDismissed.add(gameId);
+    bootLog(`consent dismissed ${gameId}: ${hit}`);
+    const t = consentTimers.get(gameId);
+    if (t) clearInterval(t);
+    consentTimers.delete(gameId);
+    return true;
+  }
+  return false;
+}
+
+function startConsentPolling(game: GameConfig, wc: Electron.WebContents): void {
+  if (consentTimers.has(game.id)) return;
+  let attempts = 0;
+  const timer = setInterval(() => {
+    attempts += 1;
+    if (attempts > 40 || consentDismissed.has(game.id) || wc.isDestroyed()) {
+      clearInterval(timer);
+      consentTimers.delete(game.id);
+      return;
+    }
+    void dismissConsentOnce(game.id, wc);
+  }, 750);
+  consentTimers.set(game.id, timer);
+}
+
 function ensureView(game: GameConfig): BrowserView {
   const existing = views.get(game.id);
   if (existing) return existing;
 
   const partition = `persist:game-${game.id}`;
   allowClipboard(session.fromPartition(partition));
-  void prepareIdentity(game, partition);
 
   const view = new BrowserView({
     webPreferences: {
@@ -260,6 +301,8 @@ function ensureView(game: GameConfig): BrowserView {
   applyBrowserZoom(view.webContents);
   view.webContents.on("did-finish-load", () => {
     applyBrowserZoom(view.webContents);
+    startConsentPolling(game, view.webContents);
+    void dismissConsentOnce(game.id, view.webContents);
     if (localStorageInjected.has(game.id)) return;
     void (async () => {
       try {
@@ -272,7 +315,11 @@ function ensureView(game: GameConfig): BrowserView {
           ls
         );
         bootLog(`localStorage injected ${game.id}: ${n} keys`);
-        if (n > 0) view.webContents.reload();
+        if (n > 0) {
+          // Allow CMP dismiss again after identity reload
+          consentDismissed.delete(game.id);
+          view.webContents.reload();
+        }
       } catch (err) {
         bootLog(`localStorage inject ${game.id}: ${err}`);
       }
@@ -283,7 +330,13 @@ function ensureView(game: GameConfig): BrowserView {
     // Stay close to stock Chrome desktop UA so sites serve the same layout
     view.webContents.getUserAgent().replace(/Electron\/[\d.]+ /, "")
   );
-  view.webContents.loadURL(game.url);
+  // Apply cookies before first navigation so CMP can see consent on load.
+  void (async () => {
+    await prepareIdentity(game, partition);
+    if (!view.webContents.isDestroyed()) {
+      await view.webContents.loadURL(game.url);
+    }
+  })();
   startDonePolling(game);
   return view;
 }
@@ -459,6 +512,8 @@ function stopWatchers(): void {
   clipboardTimer = null;
   for (const t of doneTimers.values()) clearInterval(t);
   doneTimers.clear();
+  for (const t of consentTimers.values()) clearInterval(t);
+  consentTimers.clear();
 }
 
 function registerIpc(): void {
