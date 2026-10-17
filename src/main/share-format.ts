@@ -61,11 +61,15 @@ function sanitizeCentumth(text: string): string {
     if (/^Centumth\b/i.test(line)) continue;
     const t = line.match(/(\d+)\s*\/\s*490/);
     if (t) total = `${t[1]}/490`;
-    if (line.includes("|") || /[🎯🔵🟢🟡🟠💡❌⬜]/.test(line)) {
+    if (line.includes("|") || /[🎯🔵🟢🟡🟠💡❌]/u.test(line)) {
       ranks = line.replace(/^Centumth\b[^\n]*/i, "").trim();
     }
   }
-  if (ranks && total) return `${ranks} - ${total}`;
+  if (ranks && total) {
+    // avoid duplicating " - 237/490" if ranks already ends with it
+    if (/\d+\s*\/\s*490\s*$/.test(ranks)) return ranks;
+    return `${ranks} - ${total}`;
+  }
   if (ranks) return ranks;
   if (total) return total;
   return stripUrls(text);
@@ -82,12 +86,11 @@ function sanitizeMajority(text: string): string {
   let sync = "";
   for (const line of lines) {
     if (/^Majority\b/i.test(line)) continue;
-    if (/[⭐☆★☆]/.test(line) && !/\d/.test(line.replace(/[⭐☆★☆\s]/g, ""))) {
-      stars = line.replace(/[^⭐☆★☆]/g, "");
-      // normalize ★→⭐ if needed
-      stars = stars.replace(/★/g, "⭐").replace(/☆/g, "☆");
-    } else if (/[⭐☆]/.test(line) && line.length <= 12) {
-      stars = line.replace(/[^⭐☆]/g, "");
+    if (/[⭐☆★]/u.test(line) && !/\d/.test(line.replace(/[⭐☆★\s]/gu, ""))) {
+      stars = line.replace(/[^⭐☆★]/gu, "");
+      stars = stars.replace(/★/g, "⭐");
+    } else if (/[⭐☆]/u.test(line) && line.length <= 12) {
+      stars = line.replace(/[^⭐☆]/gu, "");
     }
     const m = line.match(/(\d+)\s*%\s*crowd sync/i);
     if (m) sync = `${m[1]}% crowd sync`;
@@ -116,13 +119,16 @@ function sanitizeMaptap(text: string): string {
   const score = scoreMatch ? scoreMatch[1] : "";
   let emos = s;
   if (scoreMatch) emos = s.slice(0, scoreMatch.index).trim();
-  // drop trailing punctuation
   emos = emos.replace(/[-–—]\s*$/, "").trim();
   if (emos && score) return `${emos} - ${score}`;
   return s;
 }
 
-/** Bars then `Overall Score N` (score line last). */
+/**
+ * Magnitudle round bars are `🟥⬜… N` then `Overall Score N`.
+ * Must use the `u` flag — without it, astral emoji classes falsely match 🟢 etc.
+ * and wrap-up pastes get sucked into Size It Up.
+ */
 function sanitizeMagnitudle(text: string): string {
   const lines = stripUrls(text)
     .split("\n")
@@ -133,12 +139,15 @@ function sanitizeMagnitudle(text: string): string {
   const bars: string[] = [];
   let overall = "";
   for (const line of lines) {
-    const o = line.match(/Overall Score\s+(\d+)/i);
+    const o = line.match(/^Overall Score\s+(\d+)\s*$/i);
     if (o) {
       overall = `Overall Score ${o[1]}`;
       continue;
     }
-    if (/[🟥🟧🟨🟩🟦⬜⬛]/.test(line)) bars.push(line);
+    // Round rows only: red/white squares + trailing score (not Top5 / Trivmount grids).
+    if (/^[🟥⬜]+(?:\s+\d+)\s*$/u.test(line)) {
+      bars.push(line);
+    }
   }
   const out = [...bars];
   if (overall) out.push(overall);
@@ -153,11 +162,12 @@ function sanitizeTopfive(text: string): string {
     .filter(Boolean)
     .filter((l) => !/^Top 5\b/i.test(l));
 
-  const grid = lines.find((l) => /[🟥🟧🟨🟩🟦⬜⬛]/.test(l) && !/\d/.test(l));
-  if (grid) return grid.replace(/[^🟥🟧🟨🟩🟦⬜⬛]/g, "");
-  // fallback: first emoji-heavy line
-  const any = lines.find((l) => /[🟥🟧🟨🟩🟦⬜]/.test(l));
-  return any || stripUrls(text);
+  const grid = lines.find(
+    (l) => /^[🟥🟧🟨🟩🟦⬜⬛]+$/u.test(l.replace(/\s+/g, ""))
+  );
+  if (grid) return grid.replace(/[^🟥🟧🟨🟩🟦⬜⬛]/gu, "");
+  const any = lines.find((l) => /[🟥🟧🟨🟩🟦⬜]/u.test(l) && !/\d/.test(l));
+  return any ? any.replace(/[^🟥🟧🟨🟩🟦⬜⬛]/gu, "") : stripUrls(text);
 }
 
 /** Climb bars only (drop Trivmount # / SUMMIT / URL). */
@@ -168,11 +178,11 @@ function sanitizeTrivmount(text: string): string {
     .filter(Boolean);
 
   for (const line of lines) {
-    if (/[🟧🟥⬛]/.test(line) && !/Trivmount/i.test(line)) {
-      return line.replace(/[^🟧🟥⬛]/g, "");
+    if (/[🟧🟥⬛]/u.test(line) && !/Trivmount/i.test(line)) {
+      const bars = line.replace(/[^🟧🟥⬛]/gu, "");
+      if (bars.length >= 3) return bars;
     }
-    // sometimes bars are on the same line as the title
-    const bars = line.match(/[🟧🟥⬛]+/);
+    const bars = line.match(/[🟧🟥⬛]+/u);
     if (bars) return bars[0];
   }
   return stripUrls(text);
@@ -192,6 +202,22 @@ export function buildWhatsAppWrapup(
     blocks.push(comment ? `${body}\n${comment}` : body);
   }
   return blocks.join("\n\n") + (blocks.length ? "\n" : "");
+}
+
+/** True when clipboard looks like our multi-game WhatsApp paste (donot re-ingest). */
+export function looksLikeWhatsAppWrapup(text: string): boolean {
+  const blocks = text
+    .replace(/\r\n/g, "\n")
+    .split(/\n\s*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length < 2) return false;
+  // Heuristic: 2+ blank-separated score blocks, often with Overall Score somewhere.
+  return (
+    blocks.length >= 2 &&
+    (/Overall Score\s+\d+/i.test(text) ||
+      blocks.filter((b) => /[🟥🟧🟨🟩🟦⬜⬛⭐☆🎯🔥]/u.test(b)).length >= 2)
+  );
 }
 
 /** Illustrative full-day paste (comments optional under each block). */

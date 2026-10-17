@@ -20,7 +20,7 @@ import {
   matchesGameClipboard,
   readClipboardText,
 } from "./clipboard-watch";
-import { sanitizeShare } from "./share-format";
+import { looksLikeWhatsAppWrapup, sanitizeShare } from "./share-format";
 import {
   exampleManualCookieJson,
   importIdentityForGame,
@@ -693,6 +693,9 @@ function registerIpc(): void {
     const game = games.find((g) => g.id === id);
     if (!game) return { ok: false, reason: "unknown-game" };
     if (!text.trim()) return { ok: false, reason: "empty-clipboard" };
+    if (looksLikeWhatsAppWrapup(text)) {
+      return { ok: false, reason: "wrapup-paste" };
+    }
     // Prefer pattern match, but allow manual capture of any text for the active game
     if (
       matchesGameClipboard(text, game) ||

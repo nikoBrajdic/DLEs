@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { app } from "electron";
 import type { DayState, GameConfig, GameDayScore } from "../shared/types";
+import { sanitizeShare } from "./share-format";
 
 function todayKey(d = new Date()): string {
   const y = d.getFullYear();
@@ -37,15 +38,26 @@ export function loadDayState(games: GameConfig[]): DayState {
   }
 
   const scores: Record<string, GameDayScore> = {};
+  let dirty = false;
   for (const g of games) {
-    scores[g.id] = existing?.scores?.[g.id] ?? emptyScore(g.id);
+    const row = existing?.scores?.[g.id] ?? emptyScore(g.id);
+    if (row.shareText) {
+      const cleaned = sanitizeShare(g.id, row.shareText);
+      if (cleaned !== row.shareText) {
+        row.shareText = cleaned;
+        dirty = true;
+      }
+    }
+    scores[g.id] = row;
   }
 
-  return {
+  const state: DayState = {
     date,
     scores,
     wrapUpOpened: existing?.wrapUpOpened ?? false,
   };
+  if (dirty) saveDayState(state);
+  return state;
 }
 
 export function saveDayState(state: DayState): void {

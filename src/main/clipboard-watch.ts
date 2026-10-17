@@ -1,5 +1,6 @@
 import { clipboard } from "electron";
 import type { GameConfig } from "../shared/types";
+import { looksLikeWhatsAppWrapup } from "./share-format";
 
 export function readClipboardText(): string {
   try {
@@ -26,6 +27,8 @@ export function matchAnyGame(
   preferredId?: string
 ): GameConfig | null {
   if (!text.trim()) return null;
+  // Full-day WhatsApp paste must not be re-assigned to Size It Up (Overall Score).
+  if (looksLikeWhatsAppWrapup(text)) return null;
   if (preferredId) {
     const preferred = games.find((g) => g.id === preferredId);
     if (preferred && matchesGameClipboard(text, preferred)) return preferred;
