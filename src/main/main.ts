@@ -106,6 +106,9 @@ function applyBrowserZoom(wc: Electron.WebContents): void {
 
 let mainWindow: BrowserWindow | null = null;
 let splashWindow: BrowserWindow | null = null;
+/** Timestamp when splash content actually became visible (not just window created). */
+let splashShownAt = 0;
+const SPLASH_MIN_MS = 2200;
 /** Left peek rail (game tabs). Right peek rail (tools + window controls + dialogs). */
 let leftRail: BrowserView | null = null;
 let rightRail: BrowserView | null = null;
@@ -174,34 +177,61 @@ function splashHtml(): string {
   return path.join(__dirname, "..", "renderer", "splash.html");
 }
 
-/** Lightweight window shown immediately while rails/games warm up. */
-function showSplash(): void {
-  if (splashWindow && !splashWindow.isDestroyed()) return;
-  splashWindow = new BrowserWindow({
-    width: 720,
-    height: 480,
-    resizable: false,
-    maximizable: false,
-    minimizable: false,
-    fullscreenable: false,
-    frame: false,
-    show: true,
-    alwaysOnTop: true,
-    skipTaskbar: false,
-    backgroundColor: "#1c1f26",
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-    },
+/**
+ * Lightweight splash. Must not show until HTML has painted — and must not
+ * block the main thread before that (cookie dump used to freeze an empty frame).
+ */
+function showSplash(): Promise<void> {
+  if (splashWindow && !splashWindow.isDestroyed() && splashShownAt) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.once("ready-to-show", () => resolve());
+      return;
+    }
+    splashWindow = new BrowserWindow({
+      width: 720,
+      height: 480,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      frame: false,
+      show: false,
+      alwaysOnTop: true,
+      skipTaskbar: false,
+      backgroundColor: "#1c1f26",
+      paintWhenInitiallyHidden: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        backgroundThrottling: false,
+      },
+    });
+    splashWindow.center();
+    const reveal = () => {
+      if (!splashWindow || splashWindow.isDestroyed()) {
+        resolve();
+        return;
+      }
+      splashWindow.show();
+      splashShownAt = Date.now();
+      bootLog("splash painted");
+      resolve();
+    };
+    splashWindow.once("ready-to-show", reveal);
+    splashWindow.webContents.once("did-finish-load", () => {
+      // ready-to-show can be flaky; ensure we reveal after first paint.
+      setTimeout(() => {
+        if (splashWindow && !splashWindow.isDestroyed() && !splashWindow.isVisible()) {
+          reveal();
+        }
+      }, 50);
+    });
+    void splashWindow.loadFile(splashHtml());
   });
-  splashWindow.center();
-  void splashWindow.loadFile(splashHtml());
-  splashWindow.once("ready-to-show", () => {
-    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.show();
-  });
-  bootLog("splash shown");
 }
 
 function dismissSplash(): void {
@@ -220,19 +250,27 @@ function dismissSplash(): void {
 
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (!mainWindow.isVisible()) {
-    mainWindow.show();
-  }
-  mainWindow.maximize();
-  mainWindow.focus();
-  mainWindow.moveTop();
-  windowMode = "maximized";
-  layoutViews();
-  // BrowserView sometimes needs a second layout tick on Windows after show/maximize
-  setTimeout(() => layoutViews(), 50);
-  setTimeout(() => layoutViews(), 250);
-  dismissSplash();
-  bootLog("window shown");
+  const reveal = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+    mainWindow.maximize();
+    mainWindow.focus();
+    mainWindow.moveTop();
+    windowMode = "maximized";
+    layoutViews();
+    setTimeout(() => layoutViews(), 50);
+    setTimeout(() => layoutViews(), 250);
+    dismissSplash();
+    bootLog("window shown");
+  };
+  // Keep splash up for a beat so it isn't a one-frame flash after paint.
+  const wait = splashShownAt
+    ? Math.max(0, SPLASH_MIN_MS - (Date.now() - splashShownAt))
+    : 0;
+  if (wait > 0) setTimeout(reveal, wait);
+  else reveal();
 }
 
 function createWindow(): void {
@@ -935,10 +973,14 @@ if (!gotLock) {
     }
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     bootLog(`ready platform=${process.platform} pkg=${app.getAppPath()}`);
-    // Cover the cold-start gap (~game preload) with a splash immediately.
-    showSplash();
+    // Paint splash BEFORE any sync work (cookie dump blocks the UI thread).
+    try {
+      await showSplash();
+    } catch (err) {
+      bootLog(`splash failed: ${err}`);
+    }
     // Allow clipboard writes from game pages without gesture where possible
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
       if (
@@ -987,7 +1029,7 @@ if (!gotLock) {
             .join(", ") || "none"}`
         );
 
-        // Keep splash up until the first game finishes its first paint.
+        // Keep splash until first game paints (min display time enforced in showMainWindow).
         let revealed = false;
         const revealMain = () => {
           if (revealed) return;
@@ -997,13 +1039,13 @@ if (!gotLock) {
         const firstView = first ? views.get(first.id) : null;
         if (firstView && !firstView.webContents.isDestroyed()) {
           firstView.webContents.once("did-finish-load", () => {
-            setTimeout(revealMain, 350);
+            setTimeout(revealMain, 400);
           });
           if (!firstView.webContents.isLoading()) {
-            setTimeout(revealMain, 350);
+            setTimeout(revealMain, 400);
           }
         } else {
-          setTimeout(revealMain, 600);
+          setTimeout(revealMain, 800);
         }
       };
       const waitFor = rightRail?.webContents ?? leftRail?.webContents;
