@@ -9,6 +9,9 @@
   --ok: #3ecf8e;
   --border: #3a4250;
   --font: "Segoe UI", "IBM Plex Sans", "Helvetica Neue", sans-serif;
+  /* Geometric emoji (⬜ ⬛) need an emoji font — Cascadia/mono alone shows tofu. */
+  --font-emoji: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", "Segoe UI Symbol";
+  --font-mono: var(--font-emoji), ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
   --scroll-thumb: rgba(255, 255, 255, 0.2);
   --rail-peek: 10px;
   --rail-expanded: 52px;
@@ -377,10 +380,11 @@ body:not(.is-modal) .status {
 .score-text {
   margin: 0 0 10px;
   white-space: pre-wrap;
-  font-family: ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.45;
   color: var(--text);
+  font-variant-emoji: emoji;
 }
 
 .score-missing {
@@ -454,7 +458,7 @@ body:not(.is-modal) .status {
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--text);
-  font: 12px/1.45 ui-monospace, "Cascadia Code", "SF Mono", Menlo, monospace;
+  font: 12px/1.45 var(--font-mono);
   padding: 12px;
   user-select: text;
 }
