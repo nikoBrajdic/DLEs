@@ -1,7 +1,11 @@
 /**
  * Auto-dismiss cookie / GDPR consent overlays so daily games are playable
  * without manual CMP clicks (Magnitudle Mediavine / Quantcast Choice, etc.).
+ *
+ * Main-frame harden (hide + observe + Accept) lives in game-page-harden.ts;
+ * this module still clicks Accept inside CMP iframes.
  */
+import { CONSENT_AND_ADS_JS } from "./game-page-harden";
 
 const CONSENT_CLICK_JS = `
 (() => {
@@ -56,17 +60,22 @@ type FrameRunner = {
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
 };
 
-/** Try main document + same-process frames (CMP often lives in an iframe). */
+/** Main document harden + Accept clicks in same-process frames. */
 export async function tryDismissConsent(
   frames: FrameRunner[]
 ): Promise<string | null> {
-  for (const frame of frames) {
+  let hit: string | null = null;
+  for (let i = 0; i < frames.length; i++) {
+    const frame = frames[i];
+    const code = i === 0 ? CONSENT_AND_ADS_JS : CONSENT_CLICK_JS;
     try {
-      const result = await frame.executeJavaScript(CONSENT_CLICK_JS, true);
-      if (typeof result === "string" && result) return result;
+      const result = await frame.executeJavaScript(code, true);
+      if (typeof result === "string" && result && result !== "already") {
+        hit = result;
+      }
     } catch {
       // cross-origin or destroyed frame
     }
   }
-  return null;
+  return hit;
 }

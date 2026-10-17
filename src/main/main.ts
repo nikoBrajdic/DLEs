@@ -31,7 +31,15 @@ import {
   localStorageForOrigin,
 } from "./chrome-identity";
 import { tryDismissConsent } from "./consent-dismiss";
+import { CONSENT_AND_ADS_JS, hardenGameSession } from "./game-page-harden";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
+
+// Quantcast Choice stores consent on third-party domains; Chromium's
+// phase-out makes Accept all vanish on the next launch otherwise.
+app.commandLine.appendSwitch(
+  "disable-features",
+  "ThirdPartyCookiePhaseout,BlockThirdPartyCookies"
+);
 
 function bootLog(msg: string): void {
   try {
@@ -482,18 +490,31 @@ function collectFrames(wc: Electron.WebContents): Electron.WebFrameMain[] {
   }
 }
 
-async function dismissConsentOnce(gameId: string, wc: Electron.WebContents): Promise<boolean> {
-  if (consentDismissed.has(gameId) || wc.isDestroyed()) return false;
+async function hardenGamePage(gameId: string, wc: Electron.WebContents): Promise<void> {
+  if (wc.isDestroyed()) return;
+  // Ad/CMP hide + Accept watcher must run on every navigation (flags reset per document).
+  try {
+    await wc.executeJavaScript(CONSENT_AND_ADS_JS, true);
+  } catch {
+    // ignore
+  }
+  if (consentDismissed.has(gameId)) return;
   const hit = await tryDismissConsent(collectFrames(wc));
-  if (hit) {
+  if (hit && hit !== "watching" && hit !== "already") {
     consentDismissed.add(gameId);
     bootLog(`consent dismissed ${gameId}: ${hit}`);
     const t = consentTimers.get(gameId);
     if (t) clearInterval(t);
     consentTimers.delete(gameId);
-    return true;
+    // Let Quantcast finish writing euconsent-v2 / addtl_consent, then flush.
+    setTimeout(() => {
+      try {
+        void wc.session.cookies.flushStore();
+      } catch {
+        // ignore
+      }
+    }, 800);
   }
-  return false;
 }
 
 function startConsentPolling(game: GameConfig, wc: Electron.WebContents): void {
@@ -506,7 +527,7 @@ function startConsentPolling(game: GameConfig, wc: Electron.WebContents): void {
       consentTimers.delete(game.id);
       return;
     }
-    void dismissConsentOnce(game.id, wc);
+    void hardenGamePage(game.id, wc);
   }, 750);
   consentTimers.set(game.id, timer);
 }
@@ -516,7 +537,9 @@ function ensureView(game: GameConfig): BrowserView {
   if (existing) return existing;
 
   const partition = `persist:game-${game.id}`;
-  allowClipboard(session.fromPartition(partition));
+  const gameSession = session.fromPartition(partition);
+  allowClipboard(gameSession);
+  hardenGameSession(gameSession);
 
   const view = new BrowserView({
     webPreferences: {
@@ -533,11 +556,14 @@ function ensureView(game: GameConfig): BrowserView {
   views.set(game.id, view);
   mainWindow?.addBrowserView(view);
   applyBrowserZoom(view.webContents);
+  view.webContents.on("dom-ready", () => {
+    void hardenGamePage(game.id, view.webContents);
+  });
   view.webContents.on("did-finish-load", () => {
     applyBrowserZoom(view.webContents);
     injectGameScrollbars(view.webContents);
     startConsentPolling(game, view.webContents);
-    void dismissConsentOnce(game.id, view.webContents);
+    void hardenGamePage(game.id, view.webContents);
     if (localStorageInjected.has(game.id)) return;
     void (async () => {
       try {
