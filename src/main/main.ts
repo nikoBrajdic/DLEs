@@ -177,61 +177,98 @@ function splashHtml(): string {
   return path.join(__dirname, "..", "renderer", "splash.html");
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
- * Lightweight splash. Must not show until HTML has painted — and must not
- * block the main thread before that (cookie dump used to freeze an empty frame).
+ * Lightweight splash. Must fully present before startup continues.
+ * Cookie dump used to spawnSync and freeze the main process mid-present,
+ * leaving a half-transparent Win11 frameless window.
  */
-function showSplash(): Promise<void> {
-  if (splashWindow && !splashWindow.isDestroyed() && splashShownAt) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    if (splashWindow && !splashWindow.isDestroyed()) {
-      splashWindow.once("ready-to-show", () => resolve());
-      return;
-    }
-    splashWindow = new BrowserWindow({
-      width: 720,
-      height: 480,
-      resizable: false,
-      maximizable: false,
-      minimizable: false,
-      fullscreenable: false,
-      frame: false,
-      show: false,
-      alwaysOnTop: true,
-      skipTaskbar: false,
-      backgroundColor: "#1c1f26",
-      paintWhenInitiallyHidden: true,
-      webPreferences: {
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        backgroundThrottling: false,
-      },
-    });
-    splashWindow.center();
-    const reveal = () => {
-      if (!splashWindow || splashWindow.isDestroyed()) {
-        resolve();
-        return;
-      }
-      splashWindow.show();
-      splashShownAt = Date.now();
-      bootLog("splash painted");
-      resolve();
-    };
-    splashWindow.once("ready-to-show", reveal);
-    splashWindow.webContents.once("did-finish-load", () => {
-      // ready-to-show can be flaky; ensure we reveal after first paint.
-      setTimeout(() => {
-        if (splashWindow && !splashWindow.isDestroyed() && !splashWindow.isVisible()) {
-          reveal();
-        }
-      }, 50);
-    });
-    void splashWindow.loadFile(splashHtml());
+async function showSplash(): Promise<void> {
+  if (splashWindow && !splashWindow.isDestroyed() && splashShownAt) return;
+
+  splashWindow = new BrowserWindow({
+    width: 720,
+    height: 480,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    frame: false,
+    transparent: false,
+    // Win11 rounded frameless windows leave unpainted transparent regions.
+    roundedCorners: false,
+    // thickFrame:false causes incomplete client paints on Win11.
+    thickFrame: true,
+    hasShadow: true,
+    show: false,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    backgroundColor: "#1c1f26",
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
   });
+  splashWindow.setMenuBarVisibility(false);
+  splashWindow.setSize(720, 480);
+  splashWindow.center();
+
+  await splashWindow.loadFile(splashHtml());
+  // Wait until glyphs are in the DOM + two animation frames (full layout/paint).
+  try {
+    await splashWindow.webContents.executeJavaScript(
+      `(() => new Promise((resolve) => {
+        const wait = () => {
+          if (document.documentElement.dataset.splashReady === "1") {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+          } else {
+            setTimeout(wait, 16);
+          }
+        };
+        wait();
+      }))()`,
+      true
+    );
+  } catch {
+    await sleep(80);
+  }
+
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  // Force a solid opaque present of the full client area.
+  splashWindow.setBackgroundColor("#1c1f26");
+  splashWindow.setSize(720, 480);
+  splashWindow.show();
+  splashWindow.focus();
+  try {
+    await splashWindow.webContents.executeJavaScript(
+      `(() => new Promise((r) => {
+        document.documentElement.style.background = "#1c1f26";
+        document.body.style.background = "#1c1f26";
+        const fill = document.querySelector(".fill");
+        if (fill) {
+          fill.style.position = "fixed";
+          fill.style.inset = "0";
+          fill.style.width = "100vw";
+          fill.style.height = "100vh";
+          fill.style.background = "#1c1f26";
+        }
+        requestAnimationFrame(() => requestAnimationFrame(r));
+      }))()`,
+      true
+    );
+  } catch {
+    await sleep(50);
+  }
+  // Extra present frames so DWM finishes the full opaque surface.
+  await sleep(200);
+  splashShownAt = Date.now();
+  bootLog("splash painted");
 }
 
 function dismissSplash(): void {
@@ -975,7 +1012,7 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     bootLog(`ready platform=${process.platform} pkg=${app.getAppPath()}`);
-    // Paint splash BEFORE any sync work (cookie dump blocks the UI thread).
+    // Paint splash first; cookie dump must stay async so it can't freeze mid-present.
     try {
       await showSplash();
     } catch (err) {
@@ -995,7 +1032,8 @@ if (!gotLock) {
 
     try {
       // Close Chrome first if dump fails (Cookies DB lock). System Node, not Electron.
-      runChromeCookieDump(bootLog);
+      // Non-blocking spawn — keeps the splash compositor alive on Windows.
+      await runChromeCookieDump(bootLog);
       games = loadGamesConfig();
       dayState = loadDayState(games);
       registerIpc();

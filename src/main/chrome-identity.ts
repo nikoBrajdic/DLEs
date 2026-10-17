@@ -14,7 +14,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
-import { spawnSync } from "child_process";
+import { spawn } from "child_process";
 import { app, session, type Session } from "electron";
 
 export interface IdentityImportResult {
@@ -295,30 +295,69 @@ function findDumpScript(): string | null {
   return candidates.find((p) => p && fs.existsSync(p)) ?? null;
 }
 
-export function runChromeCookieDump(log: (m: string) => void): string | null {
+/**
+ * Run the Chrome cookie dump without freezing Electron's UI thread.
+ * (spawnSync used to block the main process mid-splash present on Windows.)
+ */
+export function runChromeCookieDump(
+  log: (m: string) => void
+): Promise<string | null> {
   const script = findDumpScript();
   const out = dumpPath();
   if (!script) {
     log("chrome dump script missing — skip auto cookie import");
-    return fs.existsSync(out) ? out : null;
+    return Promise.resolve(fs.existsSync(out) ? out : null);
   }
   const py = findPython();
   if (!py) {
     log("python not found — skip cookie dump");
-    return fs.existsSync(out) ? out : null;
+    return Promise.resolve(fs.existsSync(out) ? out : null);
   }
   const args = py.endsWith("py.exe") ? ["-3", script, out] : [script, out];
-  const r = spawnSync(py, args, {
-    encoding: "utf8",
-    timeout: 120000,
-    windowsHide: true,
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const child = spawn(py, args, {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    let stdout = "";
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += String(chunk);
+    });
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += String(chunk);
+    });
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      log("cookie dump timed out");
+      finish(fs.existsSync(out) ? out : null);
+    }, 120000);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      log(`cookie dump failed: ${err}`);
+      finish(fs.existsSync(out) ? out : null);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        log(`cookie dump failed: ${stderr || stdout || `exit ${code}`}`);
+        finish(fs.existsSync(out) ? out : null);
+        return;
+      }
+      log(`cookie dump ok → ${out}`);
+      finish(out);
+    });
   });
-  if (r.status !== 0) {
-    log(`cookie dump failed: ${r.stderr || r.stdout || r.error}`);
-    return fs.existsSync(out) ? out : null;
-  }
-  log(`cookie dump ok → ${out}`);
-  return out;
 }
 
 function originForDomain(domain: string): string | null {
