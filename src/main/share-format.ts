@@ -16,6 +16,11 @@
  *   🟥🟧🟨🟩🟦
  *
  *   🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧🟧
+ *
+ *   🎥 🟥 🟩 ⬛ ⬛ ⬛ ⬛
+ *
+ *   🎨 3/5 🟩🟩🟥🟩🟥
+ *   Beat 42% of players
  */
 
 export function sanitizeShare(gameId: string, raw: string): string {
@@ -35,6 +40,10 @@ export function sanitizeShare(gameId: string, raw: string): string {
       return sanitizeTopfive(text);
     case "trivmount":
       return sanitizeTrivmount(text);
+    case "framed":
+      return sanitizeFramed(text);
+    case "guessmyart":
+      return sanitizeGuessMyArt(text);
     default:
       return stripUrls(text);
   }
@@ -176,18 +185,69 @@ function sanitizeTrivmount(text: string): string {
   return stripUrls(text);
 }
 
-/** True when clipboard looks like our multi-game WhatsApp paste (do not re-ingest). */
+/** `🎥 🟥 🟩 ⬛ ⬛ ⬛ ⬛` (drop FRAMED #N + URL). */
+function sanitizeFramed(text: string): string {
+  const lines = normalizedLines(text).filter((l) => !/^FRAMED\b/i.test(l));
+  for (const line of lines) {
+    if (/🎥/u.test(line) || /[🟥🟩⬛]/u.test(line)) {
+      const cleaned = line
+        .replace(/FRAMED\s*#\d+/i, "")
+        .replace(/[^🎥🟥🟩⬛\s]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (cleaned) return cleaned;
+    }
+  }
+  return stripUrls(text);
+}
+
+/** `🎨 3/5 🟩🟥…` (+ optional Beat % line). */
+function sanitizeGuessMyArt(text: string): string {
+  const lines = normalizedLines(text).filter(
+    (l) => !/^GuessMyArt\b/i.test(l) && !/^https?:\/\//i.test(l)
+  );
+  const art = lines.find((l) => /🎨/u.test(l) || /\d+\s*\/\s*\d+/.test(l));
+  const beat = lines.find((l) => /^Beat\s+\d+%/i.test(l));
+  const out: string[] = [];
+  if (art) {
+    out.push(
+      art
+        .replace(/^GuessMyArt\b[^🎨]*/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    );
+  }
+  if (beat) out.push(beat.trim());
+  return out.join("\n") || stripUrls(text);
+}
+
+/**
+ * True when clipboard looks like our multi-game WhatsApp paste (do not re-ingest).
+ * Must NOT flag a single game's share (e.g. Magnitudle "Overall Score" + bars).
+ */
 export function looksLikeWhatsAppWrapup(text: string): boolean {
+  const signatures = [
+    /Overall Score\s+\d+/i,
+    /%\s*crowd sync/i,
+    /🎥/u,
+    /🎨\s*\d+\s*\/\s*\d+/u,
+    /🎯.*\|/u,
+    /\d+🎯/,
+    /[⭐☆]{3,}/u,
+    /^[🟥🟧🟨🟩🟦]+$/mu,
+    /^[🟧🟥⬛]{6,}$/mu,
+  ];
+  const hits = signatures.filter((re) => re.test(text)).length;
+  if (hits >= 2) return true;
+
   const blocks = text
     .replace(/\r\n/g, "\n")
     .split(/\n\s*\n/)
     .map((b) => b.trim())
     .filter(Boolean);
-  if (blocks.length < 2) return false;
-  // Heuristic: 2+ blank-separated score blocks, often with Overall Score somewhere.
-  return (
-    blocks.length >= 2 &&
-    (/Overall Score\s+\d+/i.test(text) ||
-      blocks.filter((b) => /[🟥🟧🟨🟩🟦⬜⬛⭐☆🎯🔥]/u.test(b)).length >= 2)
+  // Three+ separate score blocks is almost certainly a wrap-up paste.
+  const glyphBlocks = blocks.filter((b) =>
+    /[🟥🟧🟨🟩🟦⬜⬛⭐☆🎯🔥🎥🎨]/u.test(b)
   );
+  return blocks.length >= 3 && glyphBlocks.length >= 3;
 }

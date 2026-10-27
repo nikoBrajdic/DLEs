@@ -102,6 +102,41 @@
         "SUMMIT|Trivmount #"
       ],
       "notes": "Preload. Sanitize drops #N and URL. Favicon is generated (site sets it via canvas)."
+    },
+    {
+      "id": "framed",
+      "name": "Framed",
+      "url": "https://framed.wtf",
+      "favicon": "icons/framed.ico",
+      "preload": true,
+      "shareButtonSelector": "button.bg-emerald-600",
+      "doneSelectors": [
+        "button.bg-emerald-600",
+        "p.text-base.font-semibold"
+      ],
+      "clipboardPatterns": [
+        "^FRAMED #\\d+",
+        "🎥"
+      ],
+      "notes": "Preload. Done = SHARE/COPIED emerald button after win/loss. Sanitize keeps 🎥 grid only."
+    },
+    {
+      "id": "guessmyart",
+      "name": "GuessMyArt",
+      "url": "https://guessmyart.com",
+      "favicon": "icons/guessmyart.svg",
+      "preload": true,
+      "shareButtonSelector": "button.share-btn, button.next-btn.share-btn",
+      "doneSelectors": [
+        "button.share-btn",
+        ".final-actions",
+        ".score-big"
+      ],
+      "clipboardPatterns": [
+        "^GuessMyArt ",
+        "🎨 \\d+/\\d+"
+      ],
+      "notes": "Preload. 5 daily drawings then results. Sanitize keeps 🎨 score grid + Beat %."
     }
   ]
 }

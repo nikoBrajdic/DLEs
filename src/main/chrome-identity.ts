@@ -45,6 +45,8 @@ const GAME_ORIGINS: Record<string, string> = {
   "magnitudle.com": "https://magnitudle.com/",
   "topfivetrivia.com": "https://topfivetrivia.com/",
   "trivmount.com": "https://www.trivmount.com/",
+  "framed.wtf": "https://framed.wtf/",
+  "guessmyart.com": "https://guessmyart.com/",
 };
 
 function dumpPath(): string {
@@ -75,6 +77,10 @@ function inferOriginFromKeys(keys: string[]): string | null {
   }
   if (keys.some((k) => /topfive|top.?5/i.test(k))) return "https://topfivetrivia.com";
   if (keys.some((k) => /trivmount/i.test(k))) return "https://www.trivmount.com";
+  if (keys.some((k) => /framed/i.test(k))) return "https://framed.wtf";
+  if (keys.some((k) => /guessmyart|guess.?my.?art/i.test(k))) {
+    return "https://guessmyart.com";
+  }
   return null;
 }
 

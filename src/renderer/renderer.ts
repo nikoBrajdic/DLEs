@@ -365,10 +365,13 @@ function wireUi(): void {
     void api().reloadActive();
   });
   document.getElementById("btn-wrapup")!.addEventListener("click", async () => {
-    const res = await api().captureClipboard();
-    if (res.ok) showStatus("Captured share string");
-    else if (res.reason && res.reason !== "empty-clipboard") {
-      showStatus("Capture skipped");
+    // Day-state already holds finished scores. One-shot clipboard only fills a gap.
+    const missing = state?.games.some((g) => !state?.dayState.scores[g.id]?.shareText);
+    if (missing) {
+      const res = await api().captureClipboard();
+      if (res.ok && !(res as { already?: boolean }).already) {
+        showStatus("Captured share string");
+      }
     }
     await openWrapup();
   });

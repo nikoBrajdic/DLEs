@@ -9,6 +9,8 @@ const AD_URL_FILTERS = [
   "*://*.mediavine.com/*",
   "*://*.mv-cdn.com/*",
   "*://*.mvdn.delivery/*",
+  "*://*.vntsm.com/*",
+  "*://hb.vntsm.com/*",
   "*://*.doubleclick.net/*",
   "*://*.googlesyndication.com/*",
   "*://*.googleadservices.com/*",

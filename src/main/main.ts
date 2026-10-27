@@ -55,14 +55,13 @@ function bootLog(msg: string): void {
   }
 }
 
-const CLIPBOARD_POLL_MS = 700;
 const DONE_POLL_MS = 1800;
 const AUTO_SHARE_COOLDOWN_MS = 8000;
 /** Collapsed rail: only tab/button tips stick into the window. */
 const RAIL_PEEK = 10;
 const RAIL_LEFT_W = 56;
 const RAIL_RIGHT_W = 52;
-const RAIL_LEFT_H_DEFAULT = 292;
+const RAIL_LEFT_H_DEFAULT = 400;
 const RAIL_RIGHT_H_DEFAULT = 220;
 
 /** Overlay scrollbars for game pages (transparent gutter, thumb on scroll/hover). */
@@ -129,8 +128,8 @@ let dayState: DayState;
 let activeGameId: string | null = null;
 let windowMode: WindowMode = "maximized";
 const views = new Map<string, BrowserView>();
+/** Last raw share text we ingested (avoid one-shot re-reads). */
 let lastClipboard = "";
-let clipboardTimer: NodeJS.Timeout | null = null;
 let doneTimers = new Map<string, NodeJS.Timeout>();
 /** Prevents hammering Share after a finish is detected. */
 const autoShareAt = new Map<string, number>();
@@ -624,22 +623,31 @@ function notifyShell(): void {
   }
 }
 
+/**
+ * Persist a sanitized share string into today's day-state.
+ * Day-state is the source of truth — do not treat the OS clipboard as a stash.
+ */
 function captureShare(gameId: string, text: string, markDone = true): void {
   const trimmed = text.trim();
   if (!trimmed) return;
+  if (looksLikeWhatsAppWrapup(trimmed)) {
+    bootLog(`skip capture ${gameId}: looks like wrap-up paste`);
+    return;
+  }
+  const game = games.find((g) => g.id === gameId);
+  if (game && !matchesGameClipboard(trimmed, game)) {
+    bootLog(`skip capture ${gameId}: clipboard does not match game patterns`);
+    return;
+  }
   const cleaned = sanitizeShare(gameId, trimmed);
+  if (!cleaned.trim()) return;
   dayState = updateGameScore(dayState, gameId, {
     shareText: cleaned,
     done: markDone,
     capturedAt: new Date().toISOString(),
   });
-  // Keep system clipboard aligned with the sanitized form for quick paste
-  try {
-    clipboard.writeText(cleaned);
-    lastClipboard = cleaned;
-  } catch {
-    lastClipboard = cleaned;
-  }
+  // Remember raw text so a later one-shot read does not re-ingest it.
+  lastClipboard = trimmed;
   notifyShell();
   bootLog(`captured ${gameId}: ${cleaned.split("\n")[0]}…`);
 
@@ -650,18 +658,19 @@ function captureShare(gameId: string, text: string, markDone = true): void {
   }
 }
 
-function startClipboardWatch(): void {
-  lastClipboard = readClipboardText();
-  if (clipboardTimer) clearInterval(clipboardTimer);
-  clipboardTimer = setInterval(() => {
+/** Momentary clipboard read right after a Share click — not ongoing watch. */
+async function readShareFromClipboard(
+  game: GameConfig,
+  baseline: string
+): Promise<string | null> {
+  for (let i = 0; i < 10; i++) {
+    await new Promise((r) => setTimeout(r, 300));
     const text = readClipboardText();
-    if (!text || text === lastClipboard) return;
-    lastClipboard = text;
-    const matched = matchAnyGame(text, games, activeGameId ?? undefined);
-    if (matched) {
-      captureShare(matched.id, text);
-    }
-  }, CLIPBOARD_POLL_MS);
+    if (!text || text === baseline) continue;
+    if (looksLikeWhatsAppWrapup(text)) continue;
+    if (matchesGameClipboard(text, game)) return text;
+  }
+  return null;
 }
 
 async function clickShareButton(game: GameConfig): Promise<boolean> {
@@ -674,7 +683,7 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
         `(() => {
           const isShareLabel = (x) => {
             const t = (x.textContent || "").replace(/\\s+/g, " ").trim();
-            return /^(share|share result|copied!?)$/i.test(t)
+            return /^(share|share result|share my score|copied!?)$/i.test(t)
               || /^share\\b/i.test(t);
           };
           // Prefer labeled Share buttons so broad CSS selectors cannot
@@ -706,19 +715,17 @@ async function autoShareIfNeeded(game: GameConfig): Promise<void> {
   if (Date.now() - last < AUTO_SHARE_COOLDOWN_MS) return;
   autoShareAt.set(game.id, Date.now());
   bootLog(`auto-share attempt ${game.id}`);
+  const baseline = readClipboardText();
   const clicked = await clickShareButton(game);
   if (!clicked) {
     bootLog(`auto-share: button not found ${game.id}`);
     return;
   }
-  // Wait briefly for the game to write the clipboard, then capture
-  for (let i = 0; i < 8; i++) {
-    await new Promise((r) => setTimeout(r, 350));
-    const text = readClipboardText();
-    if (text && text !== lastClipboard && matchesGameClipboard(text, game)) {
-      captureShare(game.id, text);
-      return;
-    }
+  // One momentary clipboard read to *produce* the share text, then day-state owns it.
+  const text = await readShareFromClipboard(game, baseline);
+  if (text) {
+    captureShare(game.id, text);
+    return;
   }
   bootLog(`auto-share: clipboard not updated yet for ${game.id}`);
 }
@@ -737,7 +744,7 @@ const DONE_PROBE = `
   const buttons = Array.from(document.querySelectorAll("button"));
   return buttons.some((b) => {
     const t = (b.textContent || "").replace(/\\s+/g, " ").trim();
-    return /^(share|share result|copied!?)$/i.test(t);
+    return /^(share|share result|share my score|copied!?)$/i.test(t);
   });
 })()
 `;
@@ -771,8 +778,6 @@ function startDonePolling(game: GameConfig): void {
 }
 
 function stopWatchers(): void {
-  if (clipboardTimer) clearInterval(clipboardTimer);
-  clipboardTimer = null;
   for (const t of doneTimers.values()) clearInterval(t);
   doneTimers.clear();
   for (const t of consentTimers.values()) clearInterval(t);
@@ -817,34 +822,35 @@ function registerIpc(): void {
     mainWindow?.close();
   });
 
+  /**
+   * Optional one-shot: if the active game still lacks a score and the clipboard
+   * currently holds that game's share text, stash it into day-state.
+   * Never reassigns wrap-up pastes or other games' strings to the wrong slot.
+   */
   ipcMain.handle("shell:capture-clipboard", (_e, gameId?: string) => {
-    const text = readClipboardText();
     const id = gameId || activeGameId;
     if (!id) return { ok: false, reason: "no-active-game" };
     const game = games.find((g) => g.id === id);
     if (!game) return { ok: false, reason: "unknown-game" };
+    if (dayState.scores[id]?.shareText) {
+      return { ok: true, text: dayState.scores[id].shareText, already: true };
+    }
+    const text = readClipboardText();
     if (!text.trim()) return { ok: false, reason: "empty-clipboard" };
+    if (text === lastClipboard) return { ok: false, reason: "stale-clipboard" };
     if (looksLikeWhatsAppWrapup(text)) {
       return { ok: false, reason: "wrapup-paste" };
     }
-    // Prefer pattern match, but allow manual capture of any text for the active game
-    if (
-      matchesGameClipboard(text, game) ||
-      !games.some((g) => matchesGameClipboard(text, g))
-    ) {
+    if (matchesGameClipboard(text, game)) {
       captureShare(id, text);
-      lastClipboard = text;
-      return { ok: true, text };
+      return { ok: true, text: dayState.scores[id]?.shareText || text };
     }
+    // Do not steal another game's share string into the active tab.
     const other = matchAnyGame(text, games);
-    if (other) {
-      captureShare(other.id, text);
-      lastClipboard = text;
-      return { ok: true, text, assignedTo: other.id };
+    if (other && other.id !== id) {
+      return { ok: false, reason: "other-game", assignedTo: other.id };
     }
-    captureShare(id, text);
-    lastClipboard = text;
-    return { ok: true, text };
+    return { ok: false, reason: "no-match" };
   });
 
   ipcMain.handle(
@@ -1020,7 +1026,8 @@ if (!gotLock) {
       dayState = loadDayState(games);
       registerIpc();
       createWindow();
-      startClipboardWatch();
+      // No continuous clipboard watch — day-state is the score stash.
+      // Share clicks do a one-shot clipboard read into day-state only.
 
       // Preload all games except MapTap (duration achievements → load on tab select)
       let shellBooted = false;
