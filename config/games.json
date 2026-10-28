@@ -31,9 +31,10 @@
       ],
       "clipboardPatterns": [
         "^Majority #\\d+",
+        "^Majority [\\u2014\\-—]",
         "\\d+/5 majorities"
       ],
-      "notes": "Preload. Auto-share on recap. Sanitize drops #N and URL."
+      "notes": "Preload. Share text hooked via writeText (clipboard often blocked on synthetic click). Sanitize drops #N and URL."
     },
     {
       "id": "maptap",

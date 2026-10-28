@@ -15,7 +15,6 @@ import {
   updateGameScore,
 } from "./persistence";
 import {
-  matchAnyGame,
   matchesGameClipboard,
   readClipboardText,
 } from "./clipboard-watch";
@@ -169,9 +168,44 @@ function makeRailView(): BrowserView {
   });
 }
 
+/**
+ * Games call navigator.clipboard.writeText inside their Share button handlers.
+ * Programmatic clicks (and some Electron contexts) fail that API without a
+ * real user gesture — so we mirror the intended text onto window.__dleLastShare
+ * and still treat a failed OS clipboard write as success for the game UI.
+ */
+const SHARE_HOOK_JS = `
+(() => {
+  if (window.__dleShareHook) return "already";
+  window.__dleShareHook = true;
+  window.__dleLastShare = null;
+  window.__dleLastShareAt = 0;
+  try {
+    const clip = navigator.clipboard;
+    if (!clip || typeof clip.writeText !== "function") return "no-clipboard";
+    const orig = clip.writeText.bind(clip);
+    clip.writeText = async (text) => {
+      const s = String(text ?? "");
+      window.__dleLastShare = s;
+      window.__dleLastShareAt = Date.now();
+      try {
+        return await orig(s);
+      } catch (e) {
+        // OS clipboard blocked — keep __dleLastShare for the app.
+        return undefined;
+      }
+    };
+  } catch (e) {
+    return "hook-failed";
+  }
+  return "hooked";
+})()
+`;
+
 function injectGameScrollbars(wc: Electron.WebContents): void {
   void wc.insertCSS(GAME_SCROLLBAR_CSS).catch(() => undefined);
   void wc.executeJavaScript(GAME_SCROLLBAR_JS, true).catch(() => undefined);
+  void wc.executeJavaScript(SHARE_HOOK_JS, true).catch(() => undefined);
 }
 
 function rendererHtml(): string {
@@ -491,6 +525,12 @@ function collectFrames(wc: Electron.WebContents): Electron.WebFrameMain[] {
 
 async function hardenGamePage(gameId: string, wc: Electron.WebContents): Promise<void> {
   if (wc.isDestroyed()) return;
+  // Share hook first so a quick manual Share still lands in __dleLastShare.
+  try {
+    await wc.executeJavaScript(SHARE_HOOK_JS, true);
+  } catch {
+    // ignore
+  }
   // Ad/CMP hide + Accept watcher must run on every navigation (flags reset per document).
   try {
     await wc.executeJavaScript(CONSENT_AND_ADS_JS, true);
@@ -658,19 +698,73 @@ function captureShare(gameId: string, text: string, markDone = true): void {
   }
 }
 
-/** Momentary clipboard read right after a Share click — not ongoing watch. */
-async function readShareFromClipboard(
+/** Prefer hooked page share text; fall back to a momentary OS clipboard read. */
+async function readShareCandidate(
   game: GameConfig,
-  baseline: string
+  baselineClip: string
 ): Promise<string | null> {
-  for (let i = 0; i < 10; i++) {
-    await new Promise((r) => setTimeout(r, 300));
+  const view = views.get(game.id);
+  for (let i = 0; i < 12; i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    if (view && !view.webContents.isDestroyed()) {
+      try {
+        const hooked = (await view.webContents.executeJavaScript(
+          `window.__dleLastShare || null`,
+          true
+        )) as string | null;
+        if (
+          hooked &&
+          hooked !== baselineClip &&
+          !looksLikeWhatsAppWrapup(hooked) &&
+          matchesGameClipboard(hooked, game)
+        ) {
+          return hooked;
+        }
+      } catch {
+        // ignore
+      }
+    }
     const text = readClipboardText();
-    if (!text || text === baseline) continue;
+    if (!text || text === baselineClip) continue;
     if (looksLikeWhatsAppWrapup(text)) continue;
     if (matchesGameClipboard(text, game)) return text;
   }
   return null;
+}
+
+/** If the page (or clipboard) already has this game's share text, stash it. */
+async function tryIngestExistingShare(game: GameConfig): Promise<boolean> {
+  if (dayState.scores[game.id]?.shareText) return true;
+  const view = views.get(game.id);
+  if (view && !view.webContents.isDestroyed()) {
+    try {
+      const hooked = (await view.webContents.executeJavaScript(
+        `window.__dleLastShare || null`,
+        true
+      )) as string | null;
+      if (
+        hooked &&
+        !looksLikeWhatsAppWrapup(hooked) &&
+        matchesGameClipboard(hooked, game)
+      ) {
+        captureShare(game.id, hooked);
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const clip = readClipboardText();
+  if (
+    clip &&
+    clip !== lastClipboard &&
+    !looksLikeWhatsAppWrapup(clip) &&
+    matchesGameClipboard(clip, game)
+  ) {
+    captureShare(game.id, clip);
+    return true;
+  }
+  return false;
 }
 
 async function clickShareButton(game: GameConfig): Promise<boolean> {
@@ -683,13 +777,16 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
         `(() => {
           const isShareLabel = (x) => {
             const t = (x.textContent || "").replace(/\\s+/g, " ").trim();
-            return /^(share|share result|share my score|copied!?)$/i.test(t)
+            return /^(share|share link|share result|share my score|copied!?)$/i.test(t)
               || /^share\\b/i.test(t);
           };
           // Prefer labeled Share buttons so broad CSS selectors cannot
           // click help / how-to-play controls (Magnitudle tutorial bug).
           const byText = Array.from(document.querySelectorAll("button")).find(isShareLabel);
           if (byText) { byText.click(); return true; }
+          // Majority: yellow recap share pill (class is definitive).
+          const byClass = document.querySelector("button.recap__share, button.share-btn");
+          if (byClass) { byClass.click(); return true; }
           const el = document.querySelector(${selector});
           if (el && isShareLabel(el)) { el.click(); return true; }
           if (el && (/share/i.test(el.id || "") || /share/i.test(el.className || ""))) {
@@ -711,23 +808,36 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
 
 async function autoShareIfNeeded(game: GameConfig): Promise<void> {
   if (dayState.scores[game.id]?.shareText) return;
+  // User (or a prior click) may already have produced share text via the hook.
+  if (await tryIngestExistingShare(game)) return;
   const last = autoShareAt.get(game.id) ?? 0;
   if (Date.now() - last < AUTO_SHARE_COOLDOWN_MS) return;
   autoShareAt.set(game.id, Date.now());
   bootLog(`auto-share attempt ${game.id}`);
   const baseline = readClipboardText();
+  // Clear hooked text so we can detect a fresh Share write.
+  const view = views.get(game.id);
+  if (view && !view.webContents.isDestroyed()) {
+    try {
+      await view.webContents.executeJavaScript(
+        `window.__dleLastShare = null; window.__dleLastShareAt = 0; true`,
+        true
+      );
+    } catch {
+      // ignore
+    }
+  }
   const clicked = await clickShareButton(game);
   if (!clicked) {
     bootLog(`auto-share: button not found ${game.id}`);
     return;
   }
-  // One momentary clipboard read to *produce* the share text, then day-state owns it.
-  const text = await readShareFromClipboard(game, baseline);
+  const text = await readShareCandidate(game, baseline);
   if (text) {
     captureShare(game.id, text);
     return;
   }
-  bootLog(`auto-share: clipboard not updated yet for ${game.id}`);
+  bootLog(`auto-share: share text not available yet for ${game.id}`);
 }
 
 const DONE_PROBE = `
@@ -744,7 +854,7 @@ const DONE_PROBE = `
   const buttons = Array.from(document.querySelectorAll("button"));
   return buttons.some((b) => {
     const t = (b.textContent || "").replace(/\\s+/g, " ").trim();
-    return /^(share|share result|share my score|copied!?)$/i.test(t);
+    return /^(share|share link|share result|share my score|copied!?)$/i.test(t);
   });
 })()
 `;
@@ -768,7 +878,11 @@ function startDonePolling(game: GameConfig): void {
         const already = dayState.scores[game.id]?.done;
         dayState = updateGameScore(dayState, game.id, { done: true });
         if (!already) notifyShell();
-        void autoShareIfNeeded(game);
+        // Pick up a manual Share click (hooked writeText) before/without auto-click.
+        void (async () => {
+          if (await tryIngestExistingShare(game)) return;
+          await autoShareIfNeeded(game);
+        })();
       }
     } catch {
       // page may still be loading
@@ -827,7 +941,7 @@ function registerIpc(): void {
    * currently holds that game's share text, stash it into day-state.
    * Never reassigns wrap-up pastes or other games' strings to the wrong slot.
    */
-  ipcMain.handle("shell:capture-clipboard", (_e, gameId?: string) => {
+  ipcMain.handle("shell:capture-clipboard", async (_e, gameId?: string) => {
     const id = gameId || activeGameId;
     if (!id) return { ok: false, reason: "no-active-game" };
     const game = games.find((g) => g.id === id);
@@ -835,20 +949,8 @@ function registerIpc(): void {
     if (dayState.scores[id]?.shareText) {
       return { ok: true, text: dayState.scores[id].shareText, already: true };
     }
-    const text = readClipboardText();
-    if (!text.trim()) return { ok: false, reason: "empty-clipboard" };
-    if (text === lastClipboard) return { ok: false, reason: "stale-clipboard" };
-    if (looksLikeWhatsAppWrapup(text)) {
-      return { ok: false, reason: "wrapup-paste" };
-    }
-    if (matchesGameClipboard(text, game)) {
-      captureShare(id, text);
-      return { ok: true, text: dayState.scores[id]?.shareText || text };
-    }
-    // Do not steal another game's share string into the active tab.
-    const other = matchAnyGame(text, games);
-    if (other && other.id !== id) {
-      return { ok: false, reason: "other-game", assignedTo: other.id };
+    if (await tryIngestExistingShare(game)) {
+      return { ok: true, text: dayState.scores[id]?.shareText || "" };
     }
     return { ok: false, reason: "no-match" };
   });
