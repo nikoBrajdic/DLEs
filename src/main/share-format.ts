@@ -88,7 +88,11 @@ function sanitizeCentumth(text: string): string {
   return stripUrls(text);
 }
 
-/** `⭐⭐☆⭐☆ - 61% crowd sync` (all-empty ☆☆☆☆☆ + 0/5 is valid). */
+/**
+ * `⭐⭐☆⭐☆ - 61% crowd sync` (all-empty ☆☆☆☆☆ + 0/5 is valid).
+ * Must be idempotent: day-state reload re-runs sanitize on the compact line
+ * `☆☆☆☆☆ - 6% crowd sync` — stars and % share one line with digits.
+ */
 function sanitizeMajority(text: string): string {
   const lines = normalizedLines(text);
 
@@ -96,16 +100,13 @@ function sanitizeMajority(text: string): string {
   let sync = "";
   for (const line of lines) {
     if (/^Majority\b/i.test(line)) continue;
-    if (/[⭐☆★]/u.test(line) && !/\d/.test(line.replace(/[⭐☆★\s]/gu, ""))) {
-      stars = line.replace(/[^⭐☆★]/gu, "");
-      stars = stars.replace(/★/g, "⭐");
-    } else if (/[⭐☆]/u.test(line) && line.length <= 12) {
-      stars = line.replace(/[^⭐☆]/gu, "");
+    const starRun = line.match(/[⭐☆★]+/u);
+    if (starRun) {
+      stars = starRun[0].replace(/★/g, "⭐");
     }
     const m = line.match(/(\d+)\s*%\s*crowd sync/i);
     if (m) sync = `${m[1]}% crowd sync`;
   }
-  // Empty-star runs are still a score (e.g. ☆☆☆☆☆).
   if (stars && sync) return `${stars} - ${sync}`;
   if (stars) return stars;
   if (sync) return sync;
