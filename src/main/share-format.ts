@@ -19,8 +19,7 @@
  *
  *   🎥 🟥 🟩 ⬛ ⬛ ⬛ ⬛
  *
- *   🎨 3/5 🟩🟩🟥🟩🟥
- *   Beat 42% of players
+ *   🎨 🟩🟩🟩🟥🟩 - 44%
  */
 
 export function sanitizeShare(gameId: string, raw: string): string {
@@ -203,24 +202,39 @@ function sanitizeFramed(text: string): string {
   return stripUrls(text);
 }
 
-/** `🎨 3/5 🟩🟥…` (+ optional Beat % line). */
+/** `🎨 🟩🟩🟩🟥🟩 - 44%` (drop X/5 and “Beat … of players”). */
 function sanitizeGuessMyArt(text: string): string {
   const lines = normalizedLines(text).filter(
     (l) => !/^GuessMyArt\b/i.test(l) && !/^https?:\/\//i.test(l)
   );
-  const art = lines.find((l) => /🎨/u.test(l) || /\d+\s*\/\s*\d+/.test(l));
-  const beat = lines.find((l) => /^Beat\s+\d+%/i.test(l));
-  const out: string[] = [];
+  const art = lines.find(
+    (l) => /🎨/u.test(l) || /[🟩🟨🟧🟥⬜⬛]/u.test(l) || /\d+\s*\/\s*\d+/.test(l)
+  );
+  const beatLine = lines.find((l) => /Beat\s+\d+%/i.test(l) || /\d+\s*%/.test(l));
+  const beat =
+    beatLine?.match(/Beat\s+(\d+)\s*%/i)?.[1] ??
+    beatLine?.match(/(\d+)\s*%/)?.[1] ??
+    art?.match(/-\s*(\d+)\s*%/)?.[1] ??
+    null;
+
+  let squares = "";
   if (art) {
-    out.push(
-      art
-        .replace(/^GuessMyArt\b[^🎨]*/i, "")
-        .replace(/\s+/g, " ")
-        .trim()
-    );
+    squares = (art.match(/[🟩🟨🟧🟥⬜⬛]+/gu) || []).join("");
   }
-  if (beat) out.push(beat.trim());
-  return out.join("\n") || stripUrls(text);
+  if (!squares) {
+    for (const line of lines) {
+      const m = line.match(/[🟩🟨🟧🟥⬜⬛]+/gu);
+      if (m) {
+        squares = m.join("");
+        break;
+      }
+    }
+  }
+
+  if (squares && beat) return `🎨 ${squares} - ${beat}%`;
+  if (squares) return `🎨 ${squares}`;
+  if (beat) return `🎨 - ${beat}%`;
+  return stripUrls(text);
 }
 
 /**
@@ -235,7 +249,7 @@ export function looksLikeWhatsAppWrapup(text: string): boolean {
     /Overall Score\s+\d+/i, // magnitudle
     /%\s*crowd sync/i, // majority (covers ☆☆☆☆☆ + 0/5 as well)
     /🎥/u, // framed
-    /🎨\s*\d+\s*\/\s*\d+/u, // guessmyart
+    /🎨/u, // guessmyart
     /🎯.*\|/u, // centumth
     /\d+🎯/, // maptap
     /^[🟥🟧🟨🟩🟦]+$/mu, // topfive

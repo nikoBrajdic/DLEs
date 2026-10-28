@@ -136,9 +136,10 @@
       ],
       "clipboardPatterns": [
         "^GuessMyArt ",
-        "🎨 \\d+/\\d+"
+        "🎨 \\d+/\\d+",
+        "🎨 .*[🟩🟨🟧🟥]"
       ],
-      "notes": "Preload. 5 daily drawings then results. Sanitize keeps 🎨 score grid + Beat %."
+      "notes": "Preload. Sanitize to `🎨 🟩… - 44%`."
     }
   ]
 }
