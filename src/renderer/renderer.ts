@@ -365,14 +365,9 @@ function wireUi(): void {
     void api().reloadActive();
   });
   document.getElementById("btn-wrapup")!.addEventListener("click", async () => {
-    // Day-state already holds finished scores. One-shot clipboard only fills a gap.
+    // Main process gap-fills missing scores (Share → __dleLastShare/clipboard → day-state) first.
     const missing = state?.games.some((g) => !state?.dayState.scores[g.id]?.shareText);
-    if (missing) {
-      const res = await api().captureClipboard();
-      if (res.ok && !(res as { already?: boolean }).already) {
-        showStatus("Captured share string");
-      }
-    }
+    if (missing) showStatus("Capturing missing scores…");
     await openWrapup();
   });
   document.getElementById("btn-cookies")!.addEventListener("click", () => {

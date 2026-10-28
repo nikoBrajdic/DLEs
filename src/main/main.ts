@@ -806,14 +806,17 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
   }
 }
 
-async function autoShareIfNeeded(game: GameConfig): Promise<void> {
+async function autoShareIfNeeded(
+  game: GameConfig,
+  force = false
+): Promise<void> {
   if (dayState.scores[game.id]?.shareText) return;
   // User (or a prior click) may already have produced share text via the hook.
   if (await tryIngestExistingShare(game)) return;
   const last = autoShareAt.get(game.id) ?? 0;
-  if (Date.now() - last < AUTO_SHARE_COOLDOWN_MS) return;
+  if (!force && Date.now() - last < AUTO_SHARE_COOLDOWN_MS) return;
   autoShareAt.set(game.id, Date.now());
-  bootLog(`auto-share attempt ${game.id}`);
+  bootLog(`auto-share attempt ${game.id}${force ? " (forced)" : ""}`);
   const baseline = readClipboardText();
   // Clear hooked text so we can detect a fresh Share write.
   const view = views.get(game.id);
@@ -838,6 +841,44 @@ async function autoShareIfNeeded(game: GameConfig): Promise<void> {
     return;
   }
   bootLog(`auto-share: share text not available yet for ${game.id}`);
+}
+
+async function gameLooksDone(game: GameConfig): Promise<boolean> {
+  if (dayState.scores[game.id]?.done) return true;
+  const view = views.get(game.id);
+  if (!view || view.webContents.isDestroyed()) return false;
+  try {
+    const selectors = JSON.stringify([...game.doneSelectors]);
+    const code = DONE_PROBE.replace("__SELECTORS__", selectors);
+    return Boolean(await view.webContents.executeJavaScript(code, true));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Before opening wrap-up: for every game missing day-state share text that
+ * looks finished, ingest hooked/clipboard text or force-click Share once.
+ * Sequential so OS clipboard baselines do not race across games.
+ */
+async function captureMissingSharesForWrapup(): Promise<void> {
+  const missing = games.filter((g) => !dayState.scores[g.id]?.shareText);
+  if (!missing.length) return;
+  bootLog(`wrap-up: filling ${missing.length} missing share(s)`);
+  for (const game of missing) {
+    const view = views.get(game.id);
+    if (!view || view.webContents.isDestroyed()) {
+      bootLog(`wrap-up: skip ${game.id} (no view loaded)`);
+      continue;
+    }
+    if (await tryIngestExistingShare(game)) continue;
+    if (!(await gameLooksDone(game))) {
+      bootLog(`wrap-up: skip ${game.id} (results UI not visible)`);
+      continue;
+    }
+    dayState = updateGameScore(dayState, game.id, { done: true });
+    await autoShareIfNeeded(game, true);
+  }
 }
 
 const DONE_PROBE = `
@@ -970,7 +1011,8 @@ function registerIpc(): void {
     return true;
   });
 
-  ipcMain.handle("shell:open-wrapup", () => {
+  ipcMain.handle("shell:open-wrapup", async () => {
+    await captureMissingSharesForWrapup();
     setModalOpen(true);
     hideGameViews();
     notifyShell();
