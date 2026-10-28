@@ -169,10 +169,10 @@ function makeRailView(): BrowserView {
 }
 
 /**
- * Games call navigator.clipboard.writeText inside their Share button handlers.
- * Programmatic clicks (and some Electron contexts) fail that API without a
- * real user gesture — so we mirror the intended text onto window.__dleLastShare
- * and still treat a failed OS clipboard write as success for the game UI.
+ * Games call navigator.clipboard.writeText inside their Share handlers.
+ * We intercept that call in-page: mirror the intended text to window.__dleLastShare
+ * (attribution is definitive for that BrowserView) and treat a failed OS clipboard
+ * write as success so the game UI can still show COPIED.
  */
 const SHARE_HOOK_JS = `
 (() => {
@@ -663,36 +663,48 @@ function notifyShell(): void {
   }
 }
 
+type CaptureSource = "hook" | "clipboard";
+
 /**
  * Persist a sanitized share string into today's day-state.
  * Day-state is the source of truth — do not treat the OS clipboard as a stash.
+ *
+ * `source: "hook"` — text came from that game's own page (`navigator.clipboard.writeText`
+ *  intercepted in its BrowserView). Attribution is definitive; no pattern guess.
+ * `source: "clipboard"` — OS clipboard fallback; require clipboardPatterns match.
  */
-function captureShare(gameId: string, text: string, markDone = true): void {
+function captureShare(
+  gameId: string,
+  text: string,
+  source: CaptureSource = "clipboard",
+  markDone = true
+): void {
   const trimmed = text.trim();
   if (!trimmed) return;
   const game = games.find((g) => g.id === gameId);
-  // Reject multi-game pastes — but never drop a string that clearly matches
-  // only this game (Majority alone used to look like wrap-up: stars + crowd sync).
-  if (looksLikeWhatsAppWrapup(trimmed)) {
-    if (!(game && matchesGameClipboard(trimmed, game))) {
+
+  if (source === "clipboard") {
+    if (looksLikeWhatsAppWrapup(trimmed)) {
       bootLog(`skip capture ${gameId}: looks like wrap-up paste`);
       return;
     }
-    // Still drop if another family's signature is also present.
-    const other = games.find(
+    if (game && !matchesGameClipboard(trimmed, game)) {
+      bootLog(`skip capture ${gameId}: clipboard does not match game patterns`);
+      return;
+    }
+  } else if (looksLikeWhatsAppWrapup(trimmed)) {
+    // Hooked writes are per-page; still ignore an accidental multi-game paste.
+    const others = games.filter(
       (g) => g.id !== gameId && matchesGameClipboard(trimmed, g)
     );
-    if (other) {
+    if (others.length >= 1) {
       bootLog(
-        `skip capture ${gameId}: wrap-up paste also matches ${other.id}`
+        `skip capture ${gameId}: hooked text also matches ${others.map((g) => g.id).join(",")}`
       );
       return;
     }
   }
-  if (game && !matchesGameClipboard(trimmed, game)) {
-    bootLog(`skip capture ${gameId}: clipboard does not match game patterns`);
-    return;
-  }
+
   const cleaned = sanitizeShare(gameId, trimmed);
   if (!cleaned.trim()) {
     bootLog(`skip capture ${gameId}: sanitizer produced empty string`);
@@ -703,10 +715,9 @@ function captureShare(gameId: string, text: string, markDone = true): void {
     done: markDone,
     capturedAt: new Date().toISOString(),
   });
-  // Remember raw text so a later one-shot read does not re-ingest it.
   lastClipboard = trimmed;
   notifyShell();
-  bootLog(`captured ${gameId}: ${cleaned.split("\n")[0]}…`);
+  bootLog(`captured ${gameId} via ${source}: ${cleaned.split("\n")[0]}…`);
 
   if (games.every((g) => dayState.scores[g.id]?.shareText)) {
     for (const wc of shellTargets()) {
@@ -715,65 +726,78 @@ function captureShare(gameId: string, text: string, markDone = true): void {
   }
 }
 
-/** Prefer hooked page share text; fall back to a momentary OS clipboard read. */
-async function readShareCandidate(
-  game: GameConfig,
-  baselineClip: string
-): Promise<string | null> {
+type HookedShare = { text: string | null; at: number };
+
+async function readHookedShare(game: GameConfig): Promise<HookedShare> {
   const view = views.get(game.id);
+  if (!view || view.webContents.isDestroyed()) return { text: null, at: 0 };
+  try {
+    const info = (await view.webContents.executeJavaScript(
+      `({ text: window.__dleLastShare || null, at: window.__dleLastShareAt || 0 })`,
+      true
+    )) as HookedShare;
+    return {
+      text: info?.text ? String(info.text) : null,
+      at: Number(info?.at) || 0,
+    };
+  } catch {
+    return { text: null, at: 0 };
+  }
+}
+
+async function clearHookedShare(game: GameConfig): Promise<void> {
+  const view = views.get(game.id);
+  if (!view || view.webContents.isDestroyed()) return;
+  try {
+    await view.webContents.executeJavaScript(
+      `window.__dleLastShare = null; window.__dleLastShareAt = 0; true`,
+      true
+    );
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * After we click Share on this game: any fresh hooked write on THAT page is
+ * definitive. OS clipboard is only a patterned fallback.
+ */
+async function readShareAfterClick(
+  game: GameConfig,
+  baselineClip: string,
+  hookAtBefore: number
+): Promise<{ text: string; source: CaptureSource } | null> {
   for (let i = 0; i < 12; i++) {
     await new Promise((r) => setTimeout(r, 250));
-    if (view && !view.webContents.isDestroyed()) {
-      try {
-        const hooked = (await view.webContents.executeJavaScript(
-          `window.__dleLastShare || null`,
-          true
-        )) as string | null;
-        if (hooked && hooked !== baselineClip && isUsableShare(hooked, game)) {
-          return hooked;
-        }
-      } catch {
-        // ignore
-      }
+    const hooked = await readHookedShare(game);
+    if (hooked.text && hooked.at > hookAtBefore) {
+      return { text: hooked.text, source: "hook" };
     }
-    const text = readClipboardText();
-    if (!text || text === baselineClip) continue;
-    if (isUsableShare(text, game)) return text;
+    const clip = readClipboardText();
+    if (
+      clip &&
+      clip !== baselineClip &&
+      !looksLikeWhatsAppWrapup(clip) &&
+      matchesGameClipboard(clip, game)
+    ) {
+      return { text: clip, source: "clipboard" };
+    }
   }
   return null;
 }
 
-/** Match this game; allow Majority-shaped text even if wrap-up heuristic is noisy. */
-function isUsableShare(text: string, game: GameConfig): boolean {
-  if (!matchesGameClipboard(text, game)) return false;
-  if (!looksLikeWhatsAppWrapup(text)) return true;
-  return !games.some(
-    (g) => g.id !== game.id && matchesGameClipboard(text, g)
-  );
-}
-
-/** If the page (or clipboard) already has this game's share text, stash it. */
+/** Ingest existing hooked share (trusted) or patterned clipboard fallback. */
 async function tryIngestExistingShare(game: GameConfig): Promise<boolean> {
   if (dayState.scores[game.id]?.shareText) return true;
-  const view = views.get(game.id);
-  if (view && !view.webContents.isDestroyed()) {
-    try {
-      const hooked = (await view.webContents.executeJavaScript(
-        `window.__dleLastShare || null`,
-        true
-      )) as string | null;
-      if (hooked && isUsableShare(hooked, game)) {
-        captureShare(game.id, hooked);
-        return true;
-      }
-    } catch {
-      // ignore
-    }
+  const hooked = await readHookedShare(game);
+  if (hooked.text) {
+    captureShare(game.id, hooked.text, "hook");
+    if (dayState.scores[game.id]?.shareText) return true;
   }
   const clip = readClipboardText();
-  if (clip && clip !== lastClipboard && isUsableShare(clip, game)) {
-    captureShare(game.id, clip);
-    return true;
+  if (clip && clip !== lastClipboard) {
+    captureShare(game.id, clip, "clipboard");
+    if (dayState.scores[game.id]?.shareText) return true;
   }
   return false;
 }
@@ -829,26 +853,16 @@ async function autoShareIfNeeded(
   autoShareAt.set(game.id, Date.now());
   bootLog(`auto-share attempt ${game.id}${force ? " (forced)" : ""}`);
   const baseline = readClipboardText();
-  // Clear hooked text so we can detect a fresh Share write.
-  const view = views.get(game.id);
-  if (view && !view.webContents.isDestroyed()) {
-    try {
-      await view.webContents.executeJavaScript(
-        `window.__dleLastShare = null; window.__dleLastShareAt = 0; true`,
-        true
-      );
-    } catch {
-      // ignore
-    }
-  }
+  await clearHookedShare(game);
   const clicked = await clickShareButton(game);
   if (!clicked) {
     bootLog(`auto-share: button not found ${game.id}`);
     return;
   }
-  const text = await readShareCandidate(game, baseline);
-  if (text) {
-    captureShare(game.id, text);
+  // Fresh hooked write on this page is definitive (at > 0 after clear).
+  const got = await readShareAfterClick(game, baseline, 0);
+  if (got) {
+    captureShare(game.id, got.text, got.source);
     return;
   }
   bootLog(`auto-share: share text not available yet for ${game.id}`);
