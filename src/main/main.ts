@@ -670,17 +670,34 @@ function notifyShell(): void {
 function captureShare(gameId: string, text: string, markDone = true): void {
   const trimmed = text.trim();
   if (!trimmed) return;
-  if (looksLikeWhatsAppWrapup(trimmed)) {
-    bootLog(`skip capture ${gameId}: looks like wrap-up paste`);
-    return;
-  }
   const game = games.find((g) => g.id === gameId);
+  // Reject multi-game pastes — but never drop a string that clearly matches
+  // only this game (Majority alone used to look like wrap-up: stars + crowd sync).
+  if (looksLikeWhatsAppWrapup(trimmed)) {
+    if (!(game && matchesGameClipboard(trimmed, game))) {
+      bootLog(`skip capture ${gameId}: looks like wrap-up paste`);
+      return;
+    }
+    // Still drop if another family's signature is also present.
+    const other = games.find(
+      (g) => g.id !== gameId && matchesGameClipboard(trimmed, g)
+    );
+    if (other) {
+      bootLog(
+        `skip capture ${gameId}: wrap-up paste also matches ${other.id}`
+      );
+      return;
+    }
+  }
   if (game && !matchesGameClipboard(trimmed, game)) {
     bootLog(`skip capture ${gameId}: clipboard does not match game patterns`);
     return;
   }
   const cleaned = sanitizeShare(gameId, trimmed);
-  if (!cleaned.trim()) return;
+  if (!cleaned.trim()) {
+    bootLog(`skip capture ${gameId}: sanitizer produced empty string`);
+    return;
+  }
   dayState = updateGameScore(dayState, gameId, {
     shareText: cleaned,
     done: markDone,
@@ -712,12 +729,7 @@ async function readShareCandidate(
           `window.__dleLastShare || null`,
           true
         )) as string | null;
-        if (
-          hooked &&
-          hooked !== baselineClip &&
-          !looksLikeWhatsAppWrapup(hooked) &&
-          matchesGameClipboard(hooked, game)
-        ) {
+        if (hooked && hooked !== baselineClip && isUsableShare(hooked, game)) {
           return hooked;
         }
       } catch {
@@ -726,10 +738,18 @@ async function readShareCandidate(
     }
     const text = readClipboardText();
     if (!text || text === baselineClip) continue;
-    if (looksLikeWhatsAppWrapup(text)) continue;
-    if (matchesGameClipboard(text, game)) return text;
+    if (isUsableShare(text, game)) return text;
   }
   return null;
+}
+
+/** Match this game; allow Majority-shaped text even if wrap-up heuristic is noisy. */
+function isUsableShare(text: string, game: GameConfig): boolean {
+  if (!matchesGameClipboard(text, game)) return false;
+  if (!looksLikeWhatsAppWrapup(text)) return true;
+  return !games.some(
+    (g) => g.id !== game.id && matchesGameClipboard(text, g)
+  );
 }
 
 /** If the page (or clipboard) already has this game's share text, stash it. */
@@ -742,11 +762,7 @@ async function tryIngestExistingShare(game: GameConfig): Promise<boolean> {
         `window.__dleLastShare || null`,
         true
       )) as string | null;
-      if (
-        hooked &&
-        !looksLikeWhatsAppWrapup(hooked) &&
-        matchesGameClipboard(hooked, game)
-      ) {
+      if (hooked && isUsableShare(hooked, game)) {
         captureShare(game.id, hooked);
         return true;
       }
@@ -755,12 +771,7 @@ async function tryIngestExistingShare(game: GameConfig): Promise<boolean> {
     }
   }
   const clip = readClipboardText();
-  if (
-    clip &&
-    clip !== lastClipboard &&
-    !looksLikeWhatsAppWrapup(clip) &&
-    matchesGameClipboard(clip, game)
-  ) {
+  if (clip && clip !== lastClipboard && isUsableShare(clip, game)) {
     captureShare(game.id, clip);
     return true;
   }

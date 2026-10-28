@@ -88,7 +88,7 @@ function sanitizeCentumth(text: string): string {
   return stripUrls(text);
 }
 
-/** `⭐⭐☆⭐☆ - 61% crowd sync` */
+/** `⭐⭐☆⭐☆ - 61% crowd sync` (all-empty ☆☆☆☆☆ + 0/5 is valid). */
 function sanitizeMajority(text: string): string {
   const lines = normalizedLines(text);
 
@@ -105,6 +105,7 @@ function sanitizeMajority(text: string): string {
     const m = line.match(/(\d+)\s*%\s*crowd sync/i);
     if (m) sync = `${m[1]}% crowd sync`;
   }
+  // Empty-star runs are still a score (e.g. ☆☆☆☆☆).
   if (stars && sync) return `${stars} - ${sync}`;
   if (stars) return stars;
   if (sync) return sync;
@@ -223,21 +224,23 @@ function sanitizeGuessMyArt(text: string): string {
 
 /**
  * True when clipboard looks like our multi-game WhatsApp paste (do not re-ingest).
- * Must NOT flag a single game's share (e.g. Magnitudle "Overall Score" + bars).
+ * Must NOT flag a single game's share:
+ * - Magnitudle "Overall Score" + bars
+ * - Majority alone: stars + "% crowd sync" (both used to fire; keep ONE Majority signal)
  */
 export function looksLikeWhatsAppWrapup(text: string): boolean {
-  const signatures = [
-    /Overall Score\s+\d+/i,
-    /%\s*crowd sync/i,
-    /🎥/u,
-    /🎨\s*\d+\s*\/\s*\d+/u,
-    /🎯.*\|/u,
-    /\d+🎯/,
-    /[⭐☆]{3,}/u,
-    /^[🟥🟧🟨🟩🟦]+$/mu,
-    /^[🟧🟥⬛]{6,}$/mu,
+  // One signature per game family — not per glyph.
+  const families = [
+    /Overall Score\s+\d+/i, // magnitudle
+    /%\s*crowd sync/i, // majority (covers ☆☆☆☆☆ + 0/5 as well)
+    /🎥/u, // framed
+    /🎨\s*\d+\s*\/\s*\d+/u, // guessmyart
+    /🎯.*\|/u, // centumth
+    /\d+🎯/, // maptap
+    /^[🟥🟧🟨🟩🟦]+$/mu, // topfive
+    /^[🟧🟥⬛]{6,}$/mu, // trivmount
   ];
-  const hits = signatures.filter((re) => re.test(text)).length;
+  const hits = families.filter((re) => re.test(text)).length;
   if (hits >= 2) return true;
 
   const blocks = text
