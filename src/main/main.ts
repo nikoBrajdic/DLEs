@@ -498,29 +498,30 @@ function setModalOpen(open: boolean): void {
 
 function allowClipboard(ses: Electron.Session): void {
   ses.setPermissionRequestHandler((_wc, permission, cb) => {
-    // Clipboard + FedCM / identity probes from Google Sign-In.
+    const p = String(permission);
+    // Clipboard + anything Google Sign-In / FedCM may probe.
     if (
-      permission === "clipboard-sanitized-write" ||
-      permission === "clipboard-read" ||
-      permission === "identity-credentials-get" ||
-      permission === "openid" ||
-      permission === "local-fonts"
+      p === "clipboard-sanitized-write" ||
+      p === "clipboard-read" ||
+      p === "identity-credentials-get" ||
+      p === "openid" ||
+      p === "local-fonts"
     ) {
       cb(true);
       return;
     }
     // Deny capture devices; log anything unexpected for debugging auth.
     if (
-      permission === "media" ||
-      permission === "mediaKeySystem" ||
-      permission === "display-capture" ||
-      permission === "geolocation" ||
-      permission === "notifications"
+      p === "media" ||
+      p === "mediaKeySystem" ||
+      p === "display-capture" ||
+      p === "geolocation" ||
+      p === "notifications"
     ) {
       cb(false);
       return;
     }
-    bootLog(`permission allow (game session): ${permission}`);
+    bootLog(`permission allow (game session): ${p}`);
     cb(true);
   });
 }
