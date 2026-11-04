@@ -21,9 +21,12 @@
  *
  *   🎨 🟩🟩🟩🟥🟩 - 44%
  *
- *   856 km 🏁
- *   🟩 🟨 🟥 ⬜ 🟩
- *   🏆 61%
+ *   803 km
+ *   📍 Vukovar → Primošten
+ *   🏆 Dalje od 95 % igrača
+ *
+ *   🚌 🚲 🚗 🚌
+ *   🚌 🚌 🚌 🚌
  */
 
 export function sanitizeShare(gameId: string, raw: string): string {
@@ -244,14 +247,14 @@ function sanitizeGuessMyArt(text: string): string {
 }
 
 /**
- * `856 km 🏁` + emoji rows + optional `🏆 61%`.
- * Drops Dokle #N title, 📍 route, and URL. Idempotent on compact form.
+ * Keep km, route, full trophy line, and emoji rows.
+ * Drops Dokle #N title, finish badges (🏁/🙃), and URL.
  */
 function sanitizeDokle(text: string): string {
   const lines = normalizedLines(text);
   let km = "";
-  let badge = "";
-  let pct = "";
+  let route = "";
+  let trophy = "";
   const rows: string[] = [];
 
   for (const line of lines) {
@@ -260,22 +263,24 @@ function sanitizeDokle(text: string): string {
       if (m) km = `${m[1]} km`;
       continue;
     }
-    // Compact reload: `856 km 🏁`
-    if (/^\d+\s*km\b/i.test(line) && !/📍/.test(line) && !/→/.test(line)) {
+    if (/^\d+\s*km\b/i.test(line) && !/📍/u.test(line) && !/→/.test(line)) {
       const m = line.match(/^(\d+)\s*km/i);
       if (m) km = `${m[1]} km`;
-      if (/🏁/u.test(line)) badge = "🏁";
-      if (/🙃/u.test(line)) badge = badge || "🙃";
       continue;
     }
     if (/^📍/u.test(line) || /→/.test(line)) {
-      if (/🏁/u.test(line)) badge = "🏁";
-      if (/🙃/u.test(line)) badge = badge || "🙃";
+      route = line
+        .replace(/[🏁🙃]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!/^📍/u.test(route) && /→/.test(route)) {
+        route = `📍 ${route}`;
+      }
       continue;
     }
     if (/🏆/u.test(line) || /Dalje od/i.test(line)) {
-      const m = line.match(/(\d+)\s*%/);
-      if (m) pct = `🏆 ${m[1]}%`;
+      trophy = line.replace(/\s+/g, " ").trim();
+      if (!/^🏆/u.test(trophy)) trophy = `🏆 ${trophy}`;
       continue;
     }
     const compact = line.replace(/\s+/g, "");
@@ -289,9 +294,13 @@ function sanitizeDokle(text: string): string {
   }
 
   const out: string[] = [];
-  if (km) out.push(badge ? `${km} ${badge}` : km);
-  out.push(...rows);
-  if (pct) out.push(pct);
+  if (km) out.push(km);
+  if (route) out.push(route);
+  if (trophy) out.push(trophy);
+  if (rows.length) {
+    if (out.length) out.push("");
+    out.push(...rows);
+  }
   return out.join("\n") || stripUrls(text);
 }
 
