@@ -140,6 +140,26 @@
         "🎨 .*[🟩🟨🟧🟥]"
       ],
       "notes": "Preload. Sanitize to `🎨 🟩… - 44%`."
+    },
+    {
+      "id": "dokle",
+      "name": "Dokle?",
+      "url": "https://dokle.eu",
+      "favicon": "icons/dokle.svg",
+      "preload": true,
+      "shareButtonSelector": "pre.share + .row button, .stack .row button",
+      "doneSelectors": [
+        ".end-head",
+        "pre.share",
+        ".arrive .kmt"
+      ],
+      "clipboardPatterns": [
+        "^Dokle",
+        "^Докле",
+        "📍 .+→",
+        "\\d+\\s*km"
+      ],
+      "notes": "Preload. Croatian daily. Share = Podijeli rezultat. Google login via Supabase cookies on dokle.eu (persist partition). Sanitize drops #N, route, URL."
     }
   ]
 }

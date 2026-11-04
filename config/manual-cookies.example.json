@@ -21,6 +21,15 @@
     ],
     "https://magnitudle.com/": [],
     "https://topfivetrivia.com/": [],
-    "https://www.trivmount.com/": []
+    "https://www.trivmount.com/": [],
+    "https://dokle.eu/": [
+      {
+        "name": "sb-gjutimwdpdojhkzoljkk-auth-token",
+        "value": "YOUR_SUPABASE_SESSION_COOKIE",
+        "domain": "dokle.eu",
+        "path": "/",
+        "secure": true
+      }
+    ]
   }
 }

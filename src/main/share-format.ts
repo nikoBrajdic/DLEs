@@ -20,6 +20,10 @@
  *   🎥 🟥 🟩 ⬛ ⬛ ⬛ ⬛
  *
  *   🎨 🟩🟩🟩🟥🟩 - 44%
+ *
+ *   856 km 🏁
+ *   🟩 🟨 🟥 ⬜ 🟩
+ *   🏆 61%
  */
 
 export function sanitizeShare(gameId: string, raw: string): string {
@@ -43,6 +47,8 @@ export function sanitizeShare(gameId: string, raw: string): string {
       return sanitizeFramed(text);
     case "guessmyart":
       return sanitizeGuessMyArt(text);
+    case "dokle":
+      return sanitizeDokle(text);
     default:
       return stripUrls(text);
   }
@@ -238,6 +244,58 @@ function sanitizeGuessMyArt(text: string): string {
 }
 
 /**
+ * `856 km 🏁` + emoji rows + optional `🏆 61%`.
+ * Drops Dokle #N title, 📍 route, and URL. Idempotent on compact form.
+ */
+function sanitizeDokle(text: string): string {
+  const lines = normalizedLines(text);
+  let km = "";
+  let badge = "";
+  let pct = "";
+  const rows: string[] = [];
+
+  for (const line of lines) {
+    if (/^Dokle/i.test(line) || /^Докле/i.test(line)) {
+      const m = line.match(/(\d+)\s*km/i);
+      if (m) km = `${m[1]} km`;
+      continue;
+    }
+    // Compact reload: `856 km 🏁`
+    if (/^\d+\s*km\b/i.test(line) && !/📍/.test(line) && !/→/.test(line)) {
+      const m = line.match(/^(\d+)\s*km/i);
+      if (m) km = `${m[1]} km`;
+      if (/🏁/u.test(line)) badge = "🏁";
+      if (/🙃/u.test(line)) badge = badge || "🙃";
+      continue;
+    }
+    if (/^📍/u.test(line) || /→/.test(line)) {
+      if (/🏁/u.test(line)) badge = "🏁";
+      if (/🙃/u.test(line)) badge = badge || "🙃";
+      continue;
+    }
+    if (/🏆/u.test(line) || /Dalje od/i.test(line)) {
+      const m = line.match(/(\d+)\s*%/);
+      if (m) pct = `🏆 ${m[1]}%`;
+      continue;
+    }
+    const compact = line.replace(/\s+/g, "");
+    if (
+      compact.length > 0 &&
+      !/[A-Za-zÀ-žА-я0-9%#./:]/.test(line) &&
+      !/^https?:/i.test(line)
+    ) {
+      rows.push(line.replace(/\s+/g, " ").trim());
+    }
+  }
+
+  const out: string[] = [];
+  if (km) out.push(badge ? `${km} ${badge}` : km);
+  out.push(...rows);
+  if (pct) out.push(pct);
+  return out.join("\n") || stripUrls(text);
+}
+
+/**
  * True when clipboard looks like our multi-game WhatsApp paste (do not re-ingest).
  * Must NOT flag a single game's share:
  * - Magnitudle "Overall Score" + bars
@@ -254,6 +312,7 @@ export function looksLikeWhatsAppWrapup(text: string): boolean {
     /\d+🎯/, // maptap
     /^[🟥🟧🟨🟩🟦]+$/mu, // topfive
     /^[🟧🟥⬛]{6,}$/mu, // trivmount
+    /(?:^Dokle|^Докле|📍\s*.+→)/imu, // dokle
   ];
   const hits = families.filter((re) => re.test(text)).length;
   if (hits >= 2) return true;

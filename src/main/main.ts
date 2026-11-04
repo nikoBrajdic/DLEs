@@ -477,6 +477,23 @@ function shouldPreload(game: GameConfig): boolean {
   return game.preload !== false;
 }
 
+/** Google / Supabase OAuth (and return-to-game) popups — same partition as the game. */
+function isOAuthPopupUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === "accounts.google.com" ||
+      host.endsWith(".google.com") ||
+      host.endsWith(".googleusercontent.com") ||
+      host.endsWith(".supabase.co") ||
+      host === "dokle.eu" ||
+      host.endsWith(".dokle.eu")
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function prepareIdentity(
   game: GameConfig,
   partition: string,
@@ -625,7 +642,27 @@ function ensureView(game: GameConfig): BrowserView {
       }
     })();
   });
-  view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // Allow Google / Supabase OAuth popups in the same persist partition so the
+  // session lands in this game's cookies (Dokle and any future OAuth games).
+  view.webContents.setWindowOpenHandler(({ url }) => {
+    if (!isOAuthPopupUrl(url)) return { action: "deny" };
+    bootLog(`oauth popup ${game.id}: ${url.slice(0, 120)}`);
+    return {
+      action: "allow",
+      overrideBrowserWindowOptions: {
+        width: 560,
+        height: 760,
+        autoHideMenuBar: true,
+        parent: mainWindow ?? undefined,
+        webPreferences: {
+          partition,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      },
+    };
+  });
   view.webContents.setUserAgent(
     // Stay close to stock Chrome desktop UA so sites serve the same layout
     view.webContents.getUserAgent().replace(/Electron\/[\d.]+ /, "")
@@ -812,15 +849,19 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
         `(() => {
           const isShareLabel = (x) => {
             const t = (x.textContent || "").replace(/\\s+/g, " ").trim();
-            return /^(share|share link|share result|share my score|copied!?)$/i.test(t)
-              || /^share\\b/i.test(t);
+            return /^(share|share link|share result|share my score|copied!?|podijeli rezultat|podeli rezultat|kopirano!?)$/i.test(t)
+              || /^share\\b/i.test(t)
+              || /^podijeli\\b/i.test(t)
+              || /^podeli\\b/i.test(t);
           };
           // Prefer labeled Share buttons so broad CSS selectors cannot
           // click help / how-to-play controls (Magnitudle tutorial bug).
           const byText = Array.from(document.querySelectorAll("button")).find(isShareLabel);
           if (byText) { byText.click(); return true; }
-          // Majority: yellow recap share pill (class is definitive).
-          const byClass = document.querySelector("button.recap__share, button.share-btn");
+          // Majority / GuessMyArt / Dokle: class is definitive.
+          const byClass = document.querySelector(
+            "button.recap__share, button.share-btn, pre.share + .row button"
+          );
           if (byClass) { byClass.click(); return true; }
           const el = document.querySelector(${selector});
           if (el && isShareLabel(el)) { el.click(); return true; }
@@ -920,7 +961,7 @@ const DONE_PROBE = `
   const buttons = Array.from(document.querySelectorAll("button"));
   return buttons.some((b) => {
     const t = (b.textContent || "").replace(/\\s+/g, " ").trim();
-    return /^(share|share link|share result|share my score|copied!?)$/i.test(t);
+    return /^(share|share link|share result|share my score|copied!?|podijeli rezultat|podeli rezultat|kopirano!?)$/i.test(t);
   });
 })()
 `;

@@ -12,6 +12,17 @@ Sites:
 | Size It Up | https://magnitudle.com/size-it-up |
 | Top 5 | https://topfivetrivia.com/ |
 | Trivmount | https://www.trivmount.com/play |
+| Framed | https://framed.wtf |
+| GuessMyArt | https://guessmyart.com |
+| Dokle? | https://dokle.eu |
+
+### Dokle? (Google login)
+
+Dokle uses **Supabase Auth + Google** (`@supabase/ssr`). After a successful login the session lives in **cookies on `dokle.eu`** (names like `sb-gjutimwdpdojhkzoljkk-auth-token`, sometimes chunked `.0` / `.1`), not as a lasting Google cookie you can usefully copy.
+
+**Preferred:** open Dokle in this app, sign in with Google once. OAuth popups/redirects use the same `persist:game-dokle` partition, so the Supabase session should stick across restarts — no import needed.
+
+**If you must import from Chrome:** export cookies for `https://dokle.eu` while logged in (include all `sb-gjutimwdpdojhkzoljkk-*` cookies). Importing `accounts.google.com` cookies will not keep you logged into Google inside Electron and is unnecessary once Dokle’s own Supabase cookies are present. localStorage is secondary for Dokle auth (SSR cookie session).
 
 ---
 
