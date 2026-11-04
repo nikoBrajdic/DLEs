@@ -24,6 +24,10 @@ const api = {
   localStorageStatus: () => ipcRenderer.invoke("shell:localstorage-status"),
   openCookiesDialog: () => ipcRenderer.invoke("shell:open-cookies-dialog"),
   closeCookiesDialog: () => ipcRenderer.invoke("shell:close-cookies-dialog"),
+  openSettings: () => ipcRenderer.invoke("shell:open-settings"),
+  closeSettings: () => ipcRenderer.invoke("shell:close-settings"),
+  setDisabledGames: (ids: string[]) =>
+    ipcRenderer.invoke("shell:set-disabled-games", ids),
   setRailHover: (side: "left" | "right", hovered: boolean) =>
     ipcRenderer.invoke("shell:rail-hover", side, hovered),
   reportRailSize: (side: "left" | "right", height: number) =>

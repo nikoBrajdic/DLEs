@@ -42,9 +42,9 @@
           </button>
           <button
             type="button"
-            id="btn-cookies"
+            id="btn-settings"
             class="rail-btn"
-            title="Settings — import cookies / localStorage"
+            title="Settings"
             aria-label="Settings"
           >
             <svg class="cog-icon" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -78,6 +78,20 @@
           <button type="button" id="wrapup-copy" class="tool-btn tool-btn--accent tool-btn--ghost">Copy for WhatsApp</button>
         </footer>
         <p id="wrapup-toast" class="wrapup-toast" hidden>Copied</p>
+      </form>
+    </dialog>
+
+    <dialog id="settings" class="wrapup">
+      <form method="dialog" class="wrapup-inner" id="settings-form">
+        <header class="wrapup-header">
+          <h1>Settings</h1>
+          <p class="wrapup-sub">Turn games off to hide them from the rail and wrap-up. Saved on this PC.</p>
+        </header>
+        <div id="settings-games" class="wrapup-list settings-games"></div>
+        <footer class="wrapup-footer wrapup-footer--split">
+          <button type="button" id="settings-identity" class="tool-btn tool-btn--ghost">Import identity…</button>
+          <button type="button" id="settings-close" class="tool-btn tool-btn--accent tool-btn--ghost">Done</button>
+        </footer>
       </form>
     </dialog>
 

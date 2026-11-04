@@ -11,6 +11,11 @@ import fs from "fs";
 import path from "path";
 import { loadGamesConfig } from "./games-config";
 import {
+  loadAppSettings,
+  setDisabledGameIds,
+  type AppSettings,
+} from "./app-settings";
+import {
   loadDayState,
   updateGameScore,
 } from "./persistence";
@@ -130,7 +135,11 @@ let rightRailHover = false;
 let modalOpen = false;
 let leftRailHeight = RAIL_LEFT_H_DEFAULT;
 let rightRailHeight = RAIL_RIGHT_H_DEFAULT;
+/** Full catalog from packaged games.json. */
+let catalog: GameConfig[] = [];
+/** Enabled games only (catalog minus settings.disabledGameIds). */
 let games: GameConfig[] = [];
+let appSettings: AppSettings = { disabledGameIds: [] };
 let dayState: DayState;
 let activeGameId: string | null = null;
 let windowMode: WindowMode = "maximized";
@@ -769,6 +778,8 @@ function setActiveGame(gameId: string): void {
 function notifyShell(): void {
   const payload = {
     games,
+    catalog,
+    disabledGameIds: appSettings.disabledGameIds,
     dayState,
     activeGameId,
     windowMode,
@@ -776,6 +787,61 @@ function notifyShell(): void {
   for (const wc of shellTargets()) {
     wc.send("shell:state", payload);
   }
+}
+
+function destroyGameView(gameId: string): void {
+  const doneT = doneTimers.get(gameId);
+  if (doneT) clearInterval(doneT);
+  doneTimers.delete(gameId);
+  const consentT = consentTimers.get(gameId);
+  if (consentT) clearInterval(consentT);
+  consentTimers.delete(gameId);
+  autoShareAt.delete(gameId);
+  identityImported.delete(gameId);
+  localStorageInjected.delete(gameId);
+  consentDismissed.delete(gameId);
+  const view = views.get(gameId);
+  if (!view) return;
+  try {
+    mainWindow?.removeBrowserView(view);
+  } catch {
+    // ignore
+  }
+  try {
+    if (!view.webContents.isDestroyed()) view.webContents.close();
+  } catch {
+    // ignore
+  }
+  views.delete(gameId);
+}
+
+/** Filter catalog → `games` from settings (no view side-effects). */
+function syncGamesFromSettings(): void {
+  const disabled = new Set(appSettings.disabledGameIds);
+  let enabled = catalog.filter((g) => !disabled.has(g.id));
+  // Never disable every game — keep at least the first catalog entry.
+  if (!enabled.length && catalog.length) {
+    enabled = [catalog[0]];
+    appSettings = setDisabledGameIds(catalog.slice(1).map((g) => g.id));
+  }
+  games = enabled;
+}
+
+/** Recompute enabled games; tear down disabled views; fix active tab. */
+function applyEnabledGames(): void {
+  syncGamesFromSettings();
+  for (const id of [...views.keys()]) {
+    if (!games.some((g) => g.id === id)) destroyGameView(id);
+  }
+  if (!games.some((g) => g.id === activeGameId)) {
+    const next = games[0];
+    if (next && mainWindow) {
+      setActiveGame(next.id);
+      return;
+    }
+    activeGameId = next?.id ?? null;
+  }
+  notifyShell();
 }
 
 type CaptureSource = "hook" | "clipboard";
@@ -1086,10 +1152,49 @@ function stopWatchers(): void {
 function registerIpc(): void {
   ipcMain.handle("shell:get-state", () => ({
     games,
+    catalog,
+    disabledGameIds: appSettings.disabledGameIds,
     dayState,
     activeGameId,
     windowMode,
   }));
+
+  ipcMain.handle("shell:set-disabled-games", (_e, ids: string[]) => {
+    const list = Array.isArray(ids)
+      ? ids.filter((id) => typeof id === "string" && catalog.some((g) => g.id === id))
+      : [];
+    appSettings = setDisabledGameIds(list);
+    applyEnabledGames();
+    // Preload newly enabled games in the background.
+    for (const g of games) {
+      if (shouldPreload(g) && !views.has(g.id)) ensureView(g);
+    }
+    layoutViews();
+    raiseRails();
+    bootLog(`settings: disabled=${appSettings.disabledGameIds.join(",") || "(none)"}`);
+    return {
+      games,
+      catalog,
+      disabledGameIds: appSettings.disabledGameIds,
+    };
+  });
+
+  ipcMain.handle("shell:open-settings", () => {
+    setModalOpen(true);
+    hideGameViews();
+    notifyShell();
+    return {
+      catalog,
+      disabledGameIds: appSettings.disabledGameIds,
+    };
+  });
+
+  ipcMain.handle("shell:close-settings", () => {
+    setModalOpen(false);
+    layoutViews();
+    notifyShell();
+    return true;
+  });
 
   ipcMain.handle("shell:select-tab", (_e, gameId: string) => {
     setActiveGame(gameId);
@@ -1310,8 +1415,17 @@ if (!gotLock) {
     try {
       // Identity comes from the in-app Cookies/localStorage dialog (Chrome ABE
       // blocks automatic profile reads). See IMPORT-BROWSER-IDENTITY.md.
-      games = loadGamesConfig();
-      dayState = loadDayState(games);
+      catalog = loadGamesConfig();
+      appSettings = loadAppSettings();
+      // Drop stale disabled ids that are no longer in the catalog.
+      appSettings = setDisabledGameIds(
+        appSettings.disabledGameIds.filter((id) =>
+          catalog.some((g) => g.id === id)
+        )
+      );
+      syncGamesFromSettings();
+      // Keep day-state rows for the full catalog so re-enabling a game restores scores.
+      dayState = loadDayState(catalog);
       registerIpc();
       createWindow();
       // No continuous clipboard watch — day-state is the score stash.

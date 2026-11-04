@@ -25,6 +25,8 @@ type RailSide = "left" | "right";
 
 interface ShellState {
   games: GameConfig[];
+  catalog?: GameConfig[];
+  disabledGameIds?: string[];
   dayState: DayState;
   activeGameId: string | null;
   windowMode: WindowMode;
@@ -72,6 +74,11 @@ interface DleApi {
   }>;
   openCookiesDialog: () => Promise<boolean>;
   closeCookiesDialog: () => Promise<boolean>;
+  openSettings: () => Promise<{ catalog: GameConfig[]; disabledGameIds: string[] }>;
+  closeSettings: () => Promise<boolean>;
+  setDisabledGames: (
+    ids: string[]
+  ) => Promise<{ games: GameConfig[]; catalog: GameConfig[]; disabledGameIds: string[] }>;
   setRailHover: (side: RailSide, hovered: boolean) => Promise<boolean>;
   reportRailSize: (side: RailSide, height: number) => Promise<boolean>;
   onState: (cb: (state: ShellState) => void) => () => void;
@@ -99,6 +106,8 @@ const statusEl = document.getElementById("status")!;
 const wrapupEl = document.getElementById("wrapup") as HTMLDialogElement;
 const wrapupList = document.getElementById("wrapup-list")!;
 const wrapupToast = document.getElementById("wrapup-toast")!;
+const settingsEl = document.getElementById("settings") as HTMLDialogElement;
+const settingsGamesEl = document.getElementById("settings-games")!;
 const cookiesEl = document.getElementById("cookies") as HTMLDialogElement;
 const cookiesInput = document.getElementById("cookies-input") as HTMLTextAreaElement;
 const localStorageInput = document.getElementById(
@@ -323,6 +332,68 @@ async function refreshCookiesStatus(): Promise<void> {
   cookiesStatusEl.textContent = `On disk: ${cookiePart}; ${lsPart}`;
 }
 
+function catalogGames(): GameConfig[] {
+  return state?.catalog?.length ? state.catalog : state?.games ?? [];
+}
+
+function renderSettingsGames(): void {
+  const disabled = new Set(state?.disabledGameIds ?? []);
+  settingsGamesEl.innerHTML = "";
+  for (const game of catalogGames()) {
+    const row = document.createElement("label");
+    row.className = "settings-game";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = !disabled.has(game.id);
+    check.dataset.gameId = game.id;
+    check.addEventListener("change", () => {
+      void persistDisabledFromSettingsUi();
+    });
+    const name = document.createElement("span");
+    name.className = "settings-game__name";
+    name.textContent = game.name;
+    const url = document.createElement("span");
+    url.className = "settings-game__url";
+    url.textContent = game.url.replace(/^https?:\/\//, "");
+    row.appendChild(check);
+    row.appendChild(name);
+    row.appendChild(url);
+    settingsGamesEl.appendChild(row);
+  }
+  wireScrollFade(settingsGamesEl);
+}
+
+async function persistDisabledFromSettingsUi(): Promise<void> {
+  const boxes = settingsGamesEl.querySelectorAll<HTMLInputElement>(
+    'input[type="checkbox"][data-game-id]'
+  );
+  const disabled: string[] = [];
+  boxes.forEach((box) => {
+    if (!box.checked && box.dataset.gameId) disabled.push(box.dataset.gameId);
+  });
+  if (disabled.length >= catalogGames().length) {
+    showStatus("Keep at least one game enabled");
+    renderSettingsGames();
+    return;
+  }
+  const res = await api().setDisabledGames(disabled);
+  if (state) {
+    state.catalog = res.catalog;
+    state.disabledGameIds = res.disabledGameIds;
+    state.games = res.games;
+  }
+  renderSettingsGames();
+  showStatus(
+    disabled.length
+      ? `Hidden ${disabled.length} game${disabled.length === 1 ? "" : "s"}`
+      : "All games enabled"
+  );
+}
+
+async function openSettings(): Promise<void> {
+  await openShellModal(settingsEl, () => api().openSettings(), renderSettingsGames);
+}
+
 async function openCookies(): Promise<void> {
   await openShellModal(cookiesEl, () => api().openCookiesDialog(), refreshCookiesStatus);
 }
@@ -370,8 +441,21 @@ function wireUi(): void {
     if (missing) showStatus("Capturing missing scores…");
     await openWrapup();
   });
-  document.getElementById("btn-cookies")!.addEventListener("click", () => {
-    void openCookies();
+  document.getElementById("btn-settings")!.addEventListener("click", () => {
+    void openSettings();
+  });
+  document.getElementById("settings-close")!.addEventListener("click", () => {
+    settingsEl.close();
+  });
+  document.getElementById("settings-identity")!.addEventListener("click", () => {
+    settingsEl.close();
+    // Let settings close settle, then open identity import.
+    window.setTimeout(() => {
+      void openCookies();
+    }, 80);
+  });
+  settingsEl.addEventListener("close", () => {
+    onShellModalClosed(() => api().closeSettings());
   });
   document.getElementById("cookies-cancel")!.addEventListener("click", () => {
     cookiesEl.close();
@@ -441,6 +525,7 @@ async function boot(): Promise<void> {
   api().onState((s: ShellState) => {
     applyState(s);
     if (side === "right" && wrapupEl.open) renderWrapup();
+    if (side === "right" && settingsEl.open) renderSettingsGames();
   });
   if (side === "right") {
     api().onAllDone(() => {
