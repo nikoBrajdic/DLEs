@@ -159,7 +159,7 @@
         "📍 .+→",
         "\\d+\\s*km"
       ],
-      "notes": "Preload. Croatian daily. Share = Podijeli rezultat. Google login via Supabase cookies on dokle.eu (persist partition). Sanitize drops #N, route, URL."
+      "notes": "Preload. Share = Podijeli rezultat. Sanitize keeps km, 📍 route, full trophy line, emoji rows."
     }
   ]
 }
