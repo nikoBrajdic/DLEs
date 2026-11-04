@@ -35,9 +35,17 @@ import type { DayState, GameConfig, WindowMode } from "../shared/types";
 
 // Quantcast Choice stores consent on third-party domains; Chromium's
 // phase-out makes Accept all vanish on the next launch otherwise.
+// FedCm: Google Identity Services buttons with use_fedcm_for_button do
+ // nothing in Electron — force classic GSI popup instead (Dokle login).
 app.commandLine.appendSwitch(
   "disable-features",
-  "ThirdPartyCookiePhaseout,BlockThirdPartyCookies"
+  [
+    "ThirdPartyCookiePhaseout",
+    "BlockThirdPartyCookies",
+    "FedCm",
+    "FedCmWithoutThirdPartyCookies",
+    "FedCmIdpSigninStatusApi",
+  ].join(",")
 );
 
 function bootLog(msg: string): void {
@@ -167,6 +175,34 @@ function makeRailView(): BrowserView {
     },
   });
 }
+
+/**
+ * Dokle's Google button is GSI renderButton with use_fedcm_for_button.
+ * FedCM is a no-op in Electron — force classic popup mode when GSI loads.
+ */
+const DOKLE_GSI_PATCH_JS = `
+(() => {
+  if (window.__dleDokleGsi) return "already";
+  window.__dleDokleGsi = true;
+  const patchGoogle = () => {
+    const id = window.google && window.google.accounts && window.google.accounts.id;
+    if (!id || id.__dlePatched) return !!id;
+    const init = id.initialize.bind(id);
+    id.initialize = (cfg) =>
+      init(Object.assign({}, cfg, { use_fedcm_for_button: false, ux_mode: "popup" }));
+    id.__dlePatched = true;
+    return true;
+  };
+  if (!patchGoogle()) {
+    let n = 0;
+    const t = setInterval(() => {
+      n += 1;
+      if (patchGoogle() || n > 200) clearInterval(t);
+    }, 50);
+  }
+  return "watching";
+})()
+`;
 
 /**
  * Games call navigator.clipboard.writeText inside their Share handlers.
@@ -462,14 +498,30 @@ function setModalOpen(open: boolean): void {
 
 function allowClipboard(ses: Electron.Session): void {
   ses.setPermissionRequestHandler((_wc, permission, cb) => {
+    // Clipboard + FedCM / identity probes from Google Sign-In.
     if (
       permission === "clipboard-sanitized-write" ||
-      permission === "clipboard-read"
+      permission === "clipboard-read" ||
+      permission === "identity-credentials-get" ||
+      permission === "openid" ||
+      permission === "local-fonts"
     ) {
       cb(true);
       return;
     }
-    cb(false);
+    // Deny capture devices; log anything unexpected for debugging auth.
+    if (
+      permission === "media" ||
+      permission === "mediaKeySystem" ||
+      permission === "display-capture" ||
+      permission === "geolocation" ||
+      permission === "notifications"
+    ) {
+      cb(false);
+      return;
+    }
+    bootLog(`permission allow (game session): ${permission}`);
+    cb(true);
   });
 }
 
@@ -547,6 +599,14 @@ async function hardenGamePage(gameId: string, wc: Electron.WebContents): Promise
     await wc.executeJavaScript(SHARE_HOOK_JS, true);
   } catch {
     // ignore
+  }
+  // Dokle: GSI initialize() defaults to FedCM; patch to classic popup before/as it loads.
+  if (gameId === "dokle") {
+    try {
+      await wc.executeJavaScript(DOKLE_GSI_PATCH_JS, true);
+    } catch {
+      // ignore
+    }
   }
   // Ad/CMP hide + Accept watcher must run on every navigation (flags reset per document).
   try {
@@ -644,9 +704,16 @@ function ensureView(game: GameConfig): BrowserView {
   });
   // Allow Google / Supabase OAuth popups in the same persist partition so the
   // session lands in this game's cookies (Dokle and any future OAuth games).
+  // GSI often opens about:blank first, then navigates to accounts.google.com —
+  // denying blank kills the login with no visible error.
   view.webContents.setWindowOpenHandler(({ url }) => {
-    if (!isOAuthPopupUrl(url)) return { action: "deny" };
-    bootLog(`oauth popup ${game.id}: ${url.slice(0, 120)}`);
+    const blank = !url || url === "about:blank";
+    const allowBlank = blank && game.id === "dokle";
+    if (!allowBlank && !isOAuthPopupUrl(url)) {
+      bootLog(`popup denied ${game.id}: ${String(url).slice(0, 120)}`);
+      return { action: "deny" };
+    }
+    bootLog(`oauth popup ${game.id}: ${String(url).slice(0, 120)}`);
     return {
       action: "allow",
       overrideBrowserWindowOptions: {
@@ -662,6 +729,16 @@ function ensureView(game: GameConfig): BrowserView {
         },
       },
     };
+  });
+  view.webContents.on("did-create-window", (child, details) => {
+    bootLog(
+      `did-create-window ${game.id}: ${String(details.url || "").slice(0, 120)}`
+    );
+    child.setMenuBarVisibility(false);
+    // Keep OAuth child in the same partition (already set); log failures.
+    child.webContents.on("did-fail-load", (_e, code, desc, url) => {
+      bootLog(`oauth child fail ${game.id}: ${code} ${desc} ${url}`);
+    });
   });
   view.webContents.setUserAgent(
     // Stay close to stock Chrome desktop UA so sites serve the same layout
