@@ -66,9 +66,11 @@
       ],
       "clipboardPatterns": [
         "Size It Up",
-        "Overall Score \\d+"
+        "Magnitudle",
+        "Overall Score \\d+",
+        "Score:\\s*[\\d,]+"
       ],
-      "notes": "Preload. Done = final score (text-6xl), not any main button (help opens tutorial). Sanitize drops URL."
+      "notes": "Preload. Share is Magnitudle — … + Score: X/Y + 🟥 bars. Sanitize keeps bars + total."
     },
     {
       "id": "topfive",

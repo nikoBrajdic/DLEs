@@ -29,6 +29,10 @@
  *   🚌 🚌 🚌 🚌
  */
 
+/**
+ * Dispatch only — each game has its own formatter below.
+ * Shared helpers are limited to stripUrls / normalizedLines (no score logic).
+ */
 export function sanitizeShare(gameId: string, raw: string): string {
   const text = raw.replace(/\r\n/g, "\n").trim();
   if (!text) return text;
@@ -53,6 +57,7 @@ export function sanitizeShare(gameId: string, raw: string): string {
     case "dokle":
       return sanitizeDokle(text);
     default:
+      // Unknown game: do not invent score parsing — only strip URLs.
       return stripUrls(text);
   }
 }
@@ -145,26 +150,49 @@ function sanitizeMaptap(text: string): string {
 }
 
 /**
- * Magnitudle round bars are `🟥⬜… N` then `Overall Score N`.
- * Must use the `u` flag — without it, astral emoji classes falsely match 🟢 etc.
- * and wrap-up pastes get sucked into Size It Up.
+ * Magnitudle / Size It Up dedicated formatter.
+ * Live share (2026): `Magnitudle — …` + puzzle + `Score: 383/500` + `🟥⬜… N` rows.
+ * Legacy: `Size It Up` + bars + `Overall Score N`.
+ * Must use the `u` flag on emoji classes — without it astral matches falsely.
  */
 function sanitizeMagnitudle(text: string): string {
-  const lines = normalizedLines(text).filter((l) => !/^Size It Up\b/i.test(l));
+  const lines = normalizedLines(text).filter(
+    (l) => !/^Size It Up\b/i.test(l) && !/^Magnitudle\b/i.test(l)
+  );
 
   const bars: string[] = [];
   let overall = "";
   for (const line of lines) {
-    const o = line.match(/^Overall Score\s+(\d+)\s*$/i);
+    // Legacy total line.
+    let o = line.match(/^Overall Score\s+([\d,]+)\s*$/i);
     if (o) {
-      overall = `Overall Score ${o[1]}`;
+      overall = `Overall Score ${o[1].replace(/,/g, "")}`;
       continue;
     }
-    // Round rows only: red/white squares + trailing score (not Top5 / Trivmount grids).
+    // Current Magnitudle share payload (`buildGameSharePayload`).
+    o = line.match(/^Score:\s*([\d,]+)\s*(?:\/\s*([\d,]+))?\s*$/i);
+    if (o) {
+      const got = o[1].replace(/,/g, "");
+      const max = o[2]?.replace(/,/g, "");
+      overall = max ? `Score: ${got}/${max}` : `Overall Score ${got}`;
+      continue;
+    }
+    // Round rows only: red/white squares + trailing score.
     if (/^[🟥⬜]+(?:\s+\d+)\s*$/u.test(line)) {
-      bars.push(line);
+      bars.push(line.replace(/\s+/g, " ").trim());
+      continue;
     }
   }
+
+  // Recover total for day-state rows that only kept the bars.
+  if (!overall && bars.length) {
+    const sum = bars.reduce((acc, line) => {
+      const m = line.match(/(\d+)\s*$/);
+      return acc + (m ? Number(m[1]) : 0);
+    }, 0);
+    if (sum > 0) overall = `Overall Score ${sum}`;
+  }
+
   const out = [...bars];
   if (overall) out.push(overall);
   return out.join("\n") || stripUrls(text);
@@ -313,7 +341,7 @@ function sanitizeDokle(text: string): string {
 export function looksLikeWhatsAppWrapup(text: string): boolean {
   // One signature per game family — not per glyph.
   const families = [
-    /Overall Score\s+\d+/i, // magnitudle
+    /(?:Overall Score\s+[\d,]+|^Score:\s*[\d,]+)/im, // magnitudle
     /%\s*crowd sync/i, // majority (covers ☆☆☆☆☆ + 0/5 as well)
     /🎥/u, // framed
     /🎨/u, // guessmyart
