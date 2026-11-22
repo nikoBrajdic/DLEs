@@ -13,7 +13,7 @@ const RESULT_GLYPHS = /[🟥🟧🟨🟩🟦🟪🟫⬛⬜🟢🟠🟡🔵🎯�
 const KNOWN_SHARE_URL = String.raw`https?://(?:www\.)?(?:centumth\.com|majoritygame\.com|trivmount\.com|framed\.wtf|guessmyart\.com|dokle\.eu|bandle\.app|poople\.io|timeguessr\.com|magnitudle\.com/size-it-up|topfivetrivia\.com/\?utm_medium=share|maptap\.gg)`;
 const GLUED_AFTER_URL = new RegExp(`(${KNOWN_SHARE_URL})(?=\\p{L})`, "giu");
 const BARE_SHARE_URL = new RegExp(`^${KNOWN_SHARE_URL}/?$`, "i");
-const URL_SUFFIX = /^(.*\S) (https?:\/\/\S+)$/;
+const URL_TOKEN = /\s*(https?:\/\/\S+)\s*/;
 
 // First line of a result we recognise by title but that no parser accepted.
 const GAME_TITLES = new RegExp(
@@ -67,12 +67,20 @@ function expandLines(bodyLines) {
   bodyLines.forEach((line, orig) => {
     const parts = line.replace(GLUED_AFTER_URL, "$1\n").split("\n");
     for (const part of parts) {
-      const m = URL_SUFFIX.exec(part);
-      if (m) {
-        entries.push({ text: m[1], orig }, { text: m[2], orig });
-      } else {
-        entries.push({ text: part, orig });
+      // Isolate URLs that share a line with other text (before, after or between).
+      let rest = part;
+      let m;
+      while ((m = URL_TOKEN.exec(rest)) && rest.trim() !== m[1]) {
+        const before = rest.slice(0, m.index);
+        if (before.trim()) entries.push({ text: before, orig });
+        entries.push({ text: m[1], orig });
+        rest = rest.slice(m.index + m[0].length);
+        if (!rest.trim()) {
+          rest = "";
+          break;
+        }
       }
+      if (rest || !part) entries.push({ text: rest, orig });
     }
   });
   return entries;

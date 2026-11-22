@@ -84,6 +84,19 @@ Writes `results/202611.csv` and `results/202611.unparsed.log` (a summary of what
 
 Tests: `npm run test:results` (Node's built-in test runner, no extra dependencies).
 
+### Spreadsheet-style CSV
+
+`scripts/make-sheet-csv.js` builds the simple daily-scores table from the friends' sheet (`dles - Listopad.csv`, left-hand table only: no running/avg rows, win tables or totals) as `results/YYYYMM-sheet.csv`, leaving the detailed CSV untouched.
+
+```bash
+node scripts/make-sheet-csv.js results/202610.txt        # -> results/202610-sheet.csv
+node scripts/compare-sheet-csv.js results/202610-sheet.csv "results/dles - Listopad.csv"
+```
+
+Two header rows (game, person), then one row per day of the month with the day number first. Columns: Centumth total, Majority crowd sync %, Size It Up total, MapTap final, Timeguessr total as `F+K` (Filip's post) and `N+I` (Iva's post), and — only when the month has Dokle posts — per person Dokle km plus `<name> - grad` (destination city, lowercase). Days or games nobody posted stay blank (the hand sheet sometimes holds `0` there). If someone posts a game twice for one day the last post wins (`--pick first` to change it) and a warning is printed. People are matched in `scripts/lib/sheet.js` (`Ona Neka Iva…` is Iva).
+
+`compare-sheet-csv.js` reads only the left-hand table of a reference sheet and lists cells that differ, cells present on one side only, and `0` vs blank. Days the reference has no data for are skipped.
+
 **How it reads the export.** iOS (`[11/1/26, 12:27:35 AM] Name: …`) and Android (`11/1/26, 12:27 - Name: …`) headers, 12h/24h clocks, month-first or day-first dates (decided from the data, then from the `YYYYMM` filename), multi-line messages, system lines, and media/deleted placeholders. Each game has its own parser in `scripts/lib/game-parsers.js`, anchored on that game's own title line (the games' native share) or on the compact line this app's share formatter produces (Niko's wrap-ups, which have no title and often several games per message with comments between blocks). Comments are attached to the preceding result in the `comment` column. Games parsed: Centumth, Majority, MapTap, Size It Up (Magnitudle), Top 5, Trivmount, Framed, GuessMyArt, Dokle?, plus Bandle, TimeGuessr and Poople, which friends post but the app does not host.
 
 **CSV columns.**

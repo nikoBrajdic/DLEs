@@ -10,7 +10,8 @@
     "dev": "npm run build && node scripts/run-electron.js",
     "typecheck": "tsc --noEmit",
     "results:csv": "node scripts/parse-whatsapp-results.js",
-    "test:results": "node --test scripts/test/parse-whatsapp-results.test.js",
+    "sheet:csv": "node scripts/make-sheet-csv.js",
+    "test:results": "node --test scripts/test/parse-whatsapp-results.test.js scripts/test/sheet-csv.test.js",
     "electron": "node scripts/run-electron.js",
     "dist:win": "npm run build && electron-builder --win portable --x64",
     "pack:win": "npm run build && electron-builder --win dir --x64"

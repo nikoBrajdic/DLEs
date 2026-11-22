@@ -170,6 +170,15 @@ function parseCentumth(L, i, ctx) {
     row.notes.push("text before result on the same line");
     row.leadingText = glued[1].trim();
   }
+  // Earlier app versions put the total on its own line under the cells.
+  const below = !app && /^Total: (\d+)\/(\d+)(?: (\p{Extended_Pictographic}))?$/u.exec(L[i + 1] || "");
+  if (below) {
+    row.notes.pop();
+    row.notes.push("total on a separate line");
+    if (below[3]) row.extra.medal = below[3];
+    finishCentumth(row, cells, Number(below[1]), Number(below[2]), row.notes);
+    return { consumed: 2, row };
+  }
   finishCentumth(row, cells, app ? Number(app[2]) : null, app ? Number(app[3]) : 490, row.notes);
   return { consumed: 1, row };
 }
@@ -188,7 +197,7 @@ function parseMajority(L, i) {
   const title = /^Majority #(\d+)$/.exec(L[i]);
   if (title) {
     const stars = /^([⭐☆★]{5})$/u.exec(L[i + 1] || "");
-    const sync = /^(\d)\/5 majorities [·•-] (\d{1,3})% crowd sync$/.exec(L[i + 2] || "");
+    const sync = /^(\d)\/5 majorities [·•-] (\d{1,3})%(?: crowd sync)?$/.exec(L[i + 2] || "");
     if (!stars || !sync) return null;
     const row = baseRow("majority", "native");
     row.puzzleNo = Number(title[1]);
@@ -200,6 +209,21 @@ function parseMajority(L, i) {
       row.notes.push(`stars ${row.score} != majorities ${sync[1]}`);
     }
     return { consumed: 3 + urlLinesAfter(L, i + 3, /majoritygame\.com/i), row };
+  }
+  // Earlier app versions: stars alone, with `K/5 majorities · P% crowd sync` or `P% crowd sync` underneath.
+  const split = /^([⭐☆★]{5})$/u.exec(L[i]);
+  const under = split && /^(?:(\d)\/5 majorities [·•-] )?(\d{1,3})%(?: crowd sync)?$/.exec(L[i + 1] || "");
+  if (under) {
+    const row = baseRow("majority", "app");
+    row.notes.push("stars and crowd sync on separate lines");
+    row.grid = normStars(split[1]);
+    row.score = count(row.grid, "⭐");
+    row.maxScore = 5;
+    row.pct = Number(under[2]);
+    if (under[1] !== undefined && Number(under[1]) !== row.score) {
+      row.notes.push(`stars ${row.score} != majorities ${under[1]}`);
+    }
+    return { consumed: 2, row };
   }
   const app = /^([⭐☆★]{5}) - (\d{1,3})%( crowd sync)?$/u.exec(L[i]);
   if (!app) return null;

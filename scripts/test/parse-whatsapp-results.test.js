@@ -344,3 +344,23 @@ test("parseLooseDate understands the date spellings seen in shares", () => {
   assert.equal(parseLooseDate("31 Dec", "2027-01-01"), "2026-12-31");
   assert.equal(parseLooseDate("garbage", "2026-11-01"), null);
 });
+
+test("earlier app versions: total under the Centumth cells, Majority stars apart from crowd sync", () => {
+  const centumth = single("❌ | ❌ | 🟡 46 | 🟠 15 | 🟢 73\nTotal: 134/490 🥉", "centumth");
+  assert.equal(centumth.score, 134);
+  assert.equal(centumth.extra.medal, "🥉");
+  const split = single("⭐⭐☆☆⭐\n3/5 majorities · 61% crowd sync", "majority");
+  assert.equal(split.score, 3);
+  assert.equal(split.pct, 61);
+  assert.equal(single("☆⭐☆☆☆\n37% crowd sync", "majority").pct, 37);
+  assert.equal(single("Majority #61\n⭐⭐☆☆⭐\n3/5 majorities · 63%", "majority").pct, 63);
+});
+
+test("a share URL in the middle of a line is split off, leaving the trailing text as comment", () => {
+  const { blocks, leftovers } = scan(
+    "Top 5 Largest moons in our solar system (#951)\n🟦🟥🟨⬜⬜⬜⬜🟧⬜ https://topfivetrivia.com/?utm_medium=share a dobro je krenulo"
+  );
+  assert.equal(blocks.length, 1);
+  assert.equal(blocks[0].row.game, "topfive");
+  assert.equal(leftovers[0].text, "a dobro je krenulo");
+});
