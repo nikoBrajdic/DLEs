@@ -63,6 +63,45 @@ If Linux Electron fails with `libnspr4.so: cannot open shared object file` and y
 - **Wrap-up** (captures clipboard first): each score + optional comment → **Copy for WhatsApp**
 - Persistence: `scores/YYYY-MM-DD.json` under Electron `userData`
 
+## Month results → CSV
+
+`scripts/parse-whatsapp-results.js` turns a WhatsApp group export of the friends' daily results (`results/YYYYMM.txt`, copied in by hand and git-ignored) into one CSV row per person per game result.
+
+```bash
+node scripts/parse-whatsapp-results.js results/202611.txt
+# or: npm run results:csv -- results/202611.txt
+```
+
+Writes `results/202611.csv` and `results/202611.unparsed.log` (a summary of what was found, then every fragment that looks like a result but no parser accepted — nothing is dropped silently). Options:
+
+| Option | Meaning |
+| --- | --- |
+| `--out <file>` / `--log <file>` | Override the CSV / log paths |
+| `--you <name>` | Person for the exporter's own `You:` lines (default `Niko Brajdić`) |
+| `--alias "Exported Name=Short"` | Rename a sender (repeatable) |
+| `--bom` | Write a UTF-8 BOM so Excel shows emoji and diacritics correctly |
+| `--quiet` | Do not print the summary |
+
+Tests: `npm run test:results` (Node's built-in test runner, no extra dependencies).
+
+**How it reads the export.** iOS (`[11/1/26, 12:27:35 AM] Name: …`) and Android (`11/1/26, 12:27 - Name: …`) headers, 12h/24h clocks, month-first or day-first dates (decided from the data, then from the `YYYYMM` filename), multi-line messages, system lines, and media/deleted placeholders. Each game has its own parser in `scripts/lib/game-parsers.js`, anchored on that game's own title line (the games' native share) or on the compact line this app's share formatter produces (Niko's wrap-ups, which have no title and often several games per message with comments between blocks). Comments are attached to the preceding result in the `comment` column. Games parsed: Centumth, Majority, MapTap, Size It Up (Magnitudle), Top 5, Trivmount, Framed, GuessMyArt, Dokle?, plus Bandle, TimeGuessr and Poople, which friends post but the app does not host.
+
+**CSV columns.**
+
+| Column | Meaning |
+| --- | --- |
+| `date`, `date_source` | Puzzle day. `puzzle_date` = printed in the share; `puzzle_no` = derived from the puzzle number (calibrated on the file itself); `message` = message date (Niko's app format has neither) |
+| `message_date`, `time` | When it was posted (the export's local time) |
+| `person`, `game`, `format` | `format` is `native` (the game's own text) or `app` (this app's compact format) |
+| `puzzle_no`, `puzzle_date` | As printed in the share, when present |
+| `score`, `max_score` | Primary result (see below) |
+| `pct` | Majority crowd sync %, GuessMyArt "beat %", Dokle "Dalje od %" |
+| `s1`…`s5` | Per-round points (Centumth, MapTap, Size It Up, TimeGuessr); blank = ❌ |
+| `grid`, `solved`, `extra` | Emoji grid; 1/0 where the game has a win state; `key=value; …` extras (route, streak, category, …) |
+| `comment`, `dup`, `notes`, `raw`, `source_line` | Free text after the result; `k/n` when the same person/game/day appears more than once; variants and consistency warnings; the original share text; line in the export |
+
+`score` per game: Centumth total (/490); Majority stars (/5); MapTap final (/1000, rounds weighted 1,1,2,3,3); Size It Up total (/500); Top 5 items found (/5, `extra.misses` = ⬜); Trivmount 🟧 reached (/12); Framed the guess that hit 🟩 (1–6, blank if missed); GuessMyArt 🟩 count (/5 or /7); Dokle km (lower is better); Bandle solving guess (/6); TimeGuessr total (/50,000); Poople the N in `N/6` (6 is par).
+
 ## Manual cookies & localStorage (streaks / identity)
 
 Chrome blocks automatic profile reads (App-Bound Encryption), so import is manual. Step-by-step:

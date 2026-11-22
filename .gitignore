@@ -8,3 +8,4 @@ release/
 *.tsbuildinfo
 *.exe
 *.blockmap
+results/
