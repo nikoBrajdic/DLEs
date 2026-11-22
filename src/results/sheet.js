@@ -26,6 +26,9 @@ const SHEET_GAMES = [
   { id: "timeguessr", header: "Timeguessr", teams: true, value: (r) => r.score },
 ];
 
+// A day without a post for a person/game shows 0, as in the hand-made sheet.
+const MISSING = 0;
+
 const DOKLE = { id: "dokle", header: "Dokle" };
 
 function personLabel(name) {
@@ -114,8 +117,8 @@ function buildSheet(rows, yyyymm, opts = {}) {
       day,
       values: columns.map((c) => {
         const e = cells.get(`${c.game}|${c.slot}|${day}`);
-        if (!e) return "";
-        if (c.part === "city") return e.city;
+        if (c.part === "city") return e ? e.city : "";
+        if (!e) return MISSING;
         return e.value === "" || e.value === undefined ? "" : e.value;
       }),
     });

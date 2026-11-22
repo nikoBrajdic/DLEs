@@ -91,7 +91,9 @@ Tests: `npm run test:results` (Node's built-in test runner, no extra dependencie
 
 ### Spreadsheet-style CSV
 
-`scripts/make-sheet-csv.js` builds the simple daily-scores table from the friends' sheet (`dles - Listopad.csv`, left-hand table only: no running/avg rows, win tables or totals) as `results/YYYYMM-sheet.csv`, leaving the detailed CSV untouched.
+`scripts/make-sheet-csv.js` builds the simple daily-scores table from the friends' sheet (`dles - Listopad.csv`, left-hand table only: no running/avg rows, win tables or totals) as `results/YYYYMM-sheet.csv`, leaving the detailed CSV untouched. A day with no post for a person/game gets a `0` placeholder (Dokle's city column stays blank).
+
+Day assignment: a printed puzzle date wins, then the puzzle number calibrated on the chat itself. Two games are special-cased in `src/results/extract-results.js`: **Dokle** is dated by the message date (its `#N` is ignored), and **Timeguessr** has one counter that does not reset at midnight, so its date comes from the hardcoded anchor #1267 = 2026-11-18.
 
 ```bash
 node scripts/make-sheet-csv.js results/202610.txt        # -> results/202610-sheet.csv

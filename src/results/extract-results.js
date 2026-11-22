@@ -177,8 +177,25 @@ function fromOrdinal(n) {
 }
 
 /**
- * Prefer the date printed in the share, then the date implied by the puzzle
- * number, then the message date. Puzzle numbers are calibrated on the file's
+ * Games whose puzzle number is not trusted to follow the calendar day are dated
+ * by the message instead (Dokle was renumbered mid-month and its numbers are
+ * unreliable).
+ */
+const DATED_BY_MESSAGE = new Set(["dokle"]);
+
+/**
+ * Games with one continuous counter that does not reset at midnight. The
+ * anchor is a known puzzle number and the day it was played, which fixes the
+ * date of every other number (Timeguessr #1267 was 2026-11-18).
+ */
+const FIXED_ANCHORS = {
+  timeguessr: { puzzleNo: 1267, date: "2026-11-18" },
+};
+
+/**
+ * Dokle takes the message date; Timeguessr takes the date its fixed anchor
+ * implies. Otherwise prefer the date printed in the share, then the date
+ * implied by the puzzle number, then the message date. Puzzle numbers are calibrated on the file's
  * own messages: an offset (message day minus puzzle number) seen at least 3
  * times and by 25% of the game's numbered rows is trusted. A game may have
  * several (Dokle renumbered mid-month); late posts stay a minority.
@@ -210,7 +227,14 @@ function resolveDates(rows) {
       : offsets
           .map((o) => o + r.puzzleNo)
           .sort((a, b) => Math.abs(a - ordinal(r.messageDate)) - Math.abs(b - ordinal(r.messageDate)))[0];
-    if (r.puzzleDate) {
+    const anchor = FIXED_ANCHORS[r.game];
+    if (DATED_BY_MESSAGE.has(r.game)) {
+      r.date = r.messageDate;
+      r.dateSource = "message";
+    } else if (anchor && r.puzzleNo !== "") {
+      r.date = fromOrdinal(ordinal(anchor.date) + (r.puzzleNo - anchor.puzzleNo));
+      r.dateSource = "puzzle_no";
+    } else if (r.puzzleDate) {
       r.date = r.puzzleDate;
       r.dateSource = "puzzle_date";
     } else if (viaNumber !== null && viaNumber !== undefined && Math.abs(viaNumber - ordinal(r.messageDate)) <= 3) {
