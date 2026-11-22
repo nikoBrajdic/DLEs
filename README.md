@@ -54,12 +54,17 @@ Expect poorer performance and possible zoom/DPI mismatch vs Chrome. Games still 
 
 If Linux Electron fails with `libnspr4.so: cannot open shared object file` and you cannot `sudo apt install`, extract libs into `~/.local/electron-libs/root` (see prior notes) or install `libnss3 libnspr4 libasound2t64`.
 
+### In the app
+
+The right rail's tools section has a **Parse results** button. It opens the system file dialog for the WhatsApp export `.txt`, parses it, and then opens the system save dialog (default `YYYYMM-sheet.csv`, next to the export) for the simple spreadsheet-style CSV. The detailed CSV and the unparsed log are written automatically to `results/` (`YYYYMM.csv`, `YYYYMM.unparsed.log`) in the project folder when running from source, or under the app's `userData/results` folder when packaged. The month comes from the file name (`YYYYMM`) when the chat has messages in that month, otherwise from the busiest month in the chat. The shared code is `src/results/`; it is plain JavaScript compiled through `allowJs`.
+
 ## Features
 
 - Borderless maximized window with left/right peek rails (game tabs + tools)
 - Window controls on the right rail: minimize, windowed/maximized toggle, close
 - One tab per game (config-driven)
 - Auto-share when a game’s results UI appears; clipboard watch as backup
+- **Parse results** button (right rail, tools section, next to reload): pick a WhatsApp export `.txt`, then save the simple daily-scores CSV through the system save dialog (see below)
 - **Wrap-up** (captures clipboard first): each score + optional comment → **Copy for WhatsApp**
 - Persistence: `scores/YYYY-MM-DD.json` under Electron `userData`
 
@@ -93,11 +98,11 @@ node scripts/make-sheet-csv.js results/202610.txt        # -> results/202610-she
 node scripts/compare-sheet-csv.js results/202610-sheet.csv "results/dles - Listopad.csv"
 ```
 
-Two header rows (game, person), then one row per day of the month with the day number first. Columns: Centumth total, Majority crowd sync %, Size It Up total, MapTap final, Timeguessr total as `F+K` (Filip's post) and `N+I` (Iva's post), and — only when the month has Dokle posts — per person Dokle km plus `<name> - grad` (destination city, lowercase). Days or games nobody posted stay blank (the hand sheet sometimes holds `0` there). If someone posts a game twice for one day the last post wins (`--pick first` to change it) and a warning is printed. People are matched in `scripts/lib/sheet.js` (`Ona Neka Iva…` is Iva).
+Two header rows (game, person), then one row per day of the month with the day number first. Columns: Centumth total, Majority crowd sync %, Size It Up total, MapTap final, Timeguessr total as `F+K` (Filip's post) and `N+I` (Iva's post), and — only when the month has Dokle posts — per person Dokle km plus `<name> - grad` (destination city, lowercase). Days or games nobody posted stay blank (the hand sheet sometimes holds `0` there). If someone posts a game twice for one day the last post wins (`--pick first` to change it) and a warning is printed. People are matched in `src/results/sheet.js` (`Ona Neka Iva…` is Iva).
 
 `compare-sheet-csv.js` reads only the left-hand table of a reference sheet and lists cells that differ, cells present on one side only, and `0` vs blank. Days the reference has no data for are skipped.
 
-**How it reads the export.** iOS (`[11/1/26, 12:27:35 AM] Name: …`) and Android (`11/1/26, 12:27 - Name: …`) headers, 12h/24h clocks, month-first or day-first dates (decided from the data, then from the `YYYYMM` filename), multi-line messages, system lines, and media/deleted placeholders. Each game has its own parser in `scripts/lib/game-parsers.js`, anchored on that game's own title line (the games' native share) or on the compact line this app's share formatter produces (Niko's wrap-ups, which have no title and often several games per message with comments between blocks). Comments are attached to the preceding result in the `comment` column. Games parsed: Centumth, Majority, MapTap, Size It Up (Magnitudle), Top 5, Trivmount, Framed, GuessMyArt, Dokle?, plus Bandle, TimeGuessr and Poople, which friends post but the app does not host.
+**How it reads the export.** iOS (`[11/1/26, 12:27:35 AM] Name: …`) and Android (`11/1/26, 12:27 - Name: …`) headers, 12h/24h clocks, month-first or day-first dates (decided from the data, then from the `YYYYMM` filename), multi-line messages, system lines, and media/deleted placeholders. Each game has its own parser in `src/results/game-parsers.js`, anchored on that game's own title line (the games' native share) or on the compact line this app's share formatter produces (Niko's wrap-ups, which have no title and often several games per message with comments between blocks). Comments are attached to the preceding result in the `comment` column. Games parsed: Centumth, Majority, MapTap, Size It Up (Magnitudle), Top 5, Trivmount, Framed, GuessMyArt, Dokle?, plus Bandle, TimeGuessr and Poople, which friends post but the app does not host.
 
 **CSV columns.**
 

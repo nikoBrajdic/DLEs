@@ -34,6 +34,7 @@ import {
   loadLocalStorageDump,
   localStorageForOrigin,
 } from "./chrome-identity";
+import { runTranscript } from "../results/report";
 import { tryDismissConsent } from "./consent-dismiss";
 import { CONSENT_AND_ADS_JS, hardenGameSession } from "./game-page-harden";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
@@ -1301,6 +1302,69 @@ function registerIpc(): void {
     if (!activeGameId) return false;
     views.get(activeGameId)?.webContents.reload();
     return true;
+  });
+
+  ipcMain.handle("shell:parse-transcript", async () => {
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const pick = async <T extends Electron.OpenDialogReturnValue | Electron.SaveDialogReturnValue>(
+      run: (w: BrowserWindow) => Promise<T>,
+      fallback: () => Promise<T>
+    ) => (win ? run(win) : fallback());
+    try {
+      const open = await pick(
+        (w) =>
+          dialog.showOpenDialog(w, {
+            title: "Choose the WhatsApp chat export",
+            properties: ["openFile"],
+            filters: [
+              { name: "WhatsApp export (.txt)", extensions: ["txt"] },
+              { name: "All files", extensions: ["*"] },
+            ],
+          }),
+        () => dialog.showOpenDialog({ properties: ["openFile"] })
+      );
+      if (open.canceled || !open.filePaths[0]) return { ok: false, canceled: true };
+      const inputPath = open.filePaths[0];
+      const text = fs.readFileSync(inputPath, "utf8");
+      const run = runTranscript(text, { fileName: path.basename(inputPath) });
+      if (!run.rows.length) {
+        return { ok: false, reason: "No game results found in this file." };
+      }
+      if (!run.yyyymm) return { ok: false, reason: "Could not tell which month this export covers." };
+
+      const resultsDir = app.isPackaged
+        ? path.join(app.getPath("userData"), "results")
+        : path.join(app.getAppPath(), "results");
+      fs.mkdirSync(resultsDir, { recursive: true });
+      const detailedPath = path.join(resultsDir, `${run.yyyymm}.csv`);
+      const logPath = path.join(resultsDir, `${run.yyyymm}.unparsed.log`);
+      fs.writeFileSync(detailedPath, run.detailedCsv, "utf8");
+      fs.writeFileSync(logPath, run.unparsedLog, "utf8");
+
+      const save = await pick(
+        (w) =>
+          dialog.showSaveDialog(w, {
+            title: "Save the results CSV",
+            defaultPath: path.join(path.dirname(inputPath), `${run.yyyymm}-sheet.csv`),
+            filters: [{ name: "CSV", extensions: ["csv"] }],
+          }),
+        () => dialog.showSaveDialog({ defaultPath: `${run.yyyymm}-sheet.csv` })
+      );
+      const sheetPath = save.canceled ? undefined : (save as Electron.SaveDialogReturnValue).filePath;
+      if (sheetPath) fs.writeFileSync(sheetPath, run.sheetCsv, "utf8");
+      return {
+        ok: true,
+        month: run.yyyymm,
+        rows: run.rows.length,
+        unparsed: run.unparsed.length,
+        warnings: run.sheetWarnings.length,
+        sheetPath: sheetPath || null,
+        detailedPath,
+        logPath,
+      };
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+    }
   });
 
   ipcMain.handle("shell:cookies-example", () => exampleManualCookieJson());

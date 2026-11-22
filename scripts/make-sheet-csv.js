@@ -8,9 +8,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { parseExport } = require("./lib/whatsapp-export");
-const { extractAll } = require("./lib/extract-results");
-const { buildSheet, sheetToCsv } = require("./lib/sheet");
+const { runTranscript } = require("../src/results/report");
 
 function main(argv) {
   const opts = { pick: "last" };
@@ -26,15 +24,12 @@ function main(argv) {
     console.log("Usage: node scripts/make-sheet-csv.js results/YYYYMM.txt [--out file] [--pick last|first]");
     return 1;
   }
-  const hint = /(\d{4})(\d{2})(?:\D|$)/.exec(path.basename(input));
-  if (!hint) throw new Error("Input file name must contain YYYYMM");
   const text = fs.readFileSync(input, "utf8");
-  const parsed = parseExport(text, { monthHint: Number(hint[2]) });
-  const { rows } = extractAll(parsed);
-  const sheet = buildSheet(rows, `${hint[1]}${hint[2]}`, { pick: opts.pick });
+  const run = runTranscript(text, { fileName: path.basename(input), pick: opts.pick });
+  if (!run.yyyymm) throw new Error("Could not determine the month of this export");
   const out = opts.out || input.replace(/\.txt$/i, "-sheet.csv");
-  fs.writeFileSync(out, sheetToCsv(sheet));
-  for (const w of sheet.warnings) console.log(`warning: ${w}`);
+  fs.writeFileSync(out, run.sheetCsv);
+  for (const w of run.sheetWarnings) console.log(`warning: ${w}`);
   console.log(`Wrote ${out}`);
   return 0;
 }

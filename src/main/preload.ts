@@ -15,6 +15,7 @@ const api = {
   openWrapup: () => ipcRenderer.invoke("shell:open-wrapup"),
   closeWrapup: () => ipcRenderer.invoke("shell:close-wrapup"),
   reloadActive: () => ipcRenderer.invoke("shell:reload-active"),
+  parseTranscript: () => ipcRenderer.invoke("shell:parse-transcript"),
   cookiesExample: () => ipcRenderer.invoke("shell:cookies-example"),
   cookiesStatus: () => ipcRenderer.invoke("shell:cookies-status"),
   importCookiesText: (raw: string) =>

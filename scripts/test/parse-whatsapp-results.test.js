@@ -1,9 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { parseExport } = require("../lib/whatsapp-export");
-const { extractAll, scanMessage } = require("../lib/extract-results");
-const parsers = require("../lib/game-parsers");
+const { parseExport } = require("../../src/results/whatsapp-export");
+const { extractAll, scanMessage } = require("../../src/results/extract-results");
+const parsers = require("../../src/results/game-parsers");
 const { toCsv } = require("../parse-whatsapp-results");
 
 function scan(text, messageDate = "2026-11-05") {

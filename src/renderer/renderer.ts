@@ -46,6 +46,18 @@ interface DleApi {
   openWrapup: () => Promise<DayState>;
   closeWrapup: () => Promise<boolean>;
   reloadActive: () => Promise<boolean>;
+  parseTranscript: () => Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    reason?: string;
+    month?: string;
+    rows?: number;
+    unparsed?: number;
+    warnings?: number;
+    sheetPath?: string | null;
+    detailedPath?: string;
+    logPath?: string;
+  }>;
   cookiesExample: () => Promise<string>;
   cookiesStatus: () => Promise<{
     hasDump: boolean;
@@ -434,6 +446,29 @@ function wireUi(): void {
   });
   document.getElementById("btn-reload")!.addEventListener("click", () => {
     void api().reloadActive();
+  });
+  const parserBtn = document.getElementById("btn-parser") as HTMLButtonElement;
+  parserBtn.addEventListener("click", async () => {
+    parserBtn.disabled = true;
+    try {
+      const r = await api().parseTranscript();
+      if (r.canceled) return;
+      if (!r.ok) {
+        showStatus(`Parser: ${r.reason || "failed"}`, 5000);
+        return;
+      }
+      const tail = r.unparsed ? ` · ${r.unparsed} unparsed (see log)` : "";
+      showStatus(
+        r.sheetPath
+          ? `${r.month}: ${r.rows} results parsed${tail} · CSV saved`
+          : `${r.month}: ${r.rows} results parsed${tail} · simple CSV not saved`,
+        5000
+      );
+    } catch (err) {
+      showStatus(`Parser: ${err instanceof Error ? err.message : String(err)}`, 5000);
+    } finally {
+      parserBtn.disabled = false;
+    }
   });
   document.getElementById("btn-wrapup")!.addEventListener("click", async () => {
     // Main process gap-fills missing scores (Share → __dleLastShare/clipboard → day-state) first.

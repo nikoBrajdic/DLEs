@@ -1,10 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { parseExport } = require("../lib/whatsapp-export");
-const { extractAll } = require("../lib/extract-results");
-const { buildSheet, sheetToCsv } = require("../lib/sheet");
+const { parseExport } = require("../../src/results/whatsapp-export");
+const { extractAll } = require("../../src/results/extract-results");
+const { buildSheet, sheetToCsv } = require("../../src/results/sheet");
 const { compare } = require("../compare-sheet-csv");
+const { runTranscript } = require("../../src/results/report");
 
 const CHAT = [
   "[10/1/26, 9:00:00 AM] Filip Kovačić: Centumth Oct 1, 2026 - Topic",
@@ -74,4 +75,14 @@ test("compare: matches, differences and 0-vs-blank are told apart; extra columns
   assert.equal(r.zeroVsBlank.length, 1);
   assert.equal(r.diffs.length, 1);
   assert.equal(r.diffs[0].gen, "21");
+});
+
+test("runTranscript: one call yields detailed CSV, sheet CSV and log; month follows the chat when the file name is off", () => {
+  const run = runTranscript(CHAT, { fileName: "201610.txt" });
+  assert.equal(run.yyyymm, "202610");
+  assert.ok(run.rows.length > 0);
+  assert.match(run.detailedCsv, /^date,/);
+  assert.match(run.sheetCsv.split("\n")[0], /centumth/i);
+  assert.match(run.unparsedLog, /UNPARSED FRAGMENTS/);
+  assert.equal(runTranscript(CHAT, { fileName: "202610.txt" }).yyyymm, "202610");
 });
