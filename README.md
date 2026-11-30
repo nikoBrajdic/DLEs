@@ -91,16 +91,16 @@ Tests: `npm run test:results` (Node's built-in test runner, no extra dependencie
 
 ### Spreadsheet-style CSV
 
-`scripts/make-sheet-csv.js` builds the simple daily-scores table from the friends' sheet (`dles - Listopad.csv`, left-hand table only: no running/avg rows, win tables or totals) as `results/YYYYMM-sheet.csv`, leaving the detailed CSV untouched. A day with no post for a person/game gets a `0` placeholder (Dokle's city column stays blank).
+`scripts/make-sheet-csv.js` builds the simple daily-scores table from the friends' sheet (`dles - Listopad.csv`, left-hand table only: no running/avg rows, win tables or totals) as `results/YYYYMM-sheet.csv`, leaving the detailed CSV untouched. A day with no post for a person/game gets a `0` placeholder, except the Dokle columns, which are left empty for manual entry.
 
-Day assignment: a printed puzzle date wins, then the puzzle number calibrated on the chat itself. Two games are special-cased in `src/results/extract-results.js`: **Dokle** is dated by the message date (its `#N` is ignored), and **Timeguessr** has one counter that does not reset at midnight, so its date comes from the hardcoded anchor #1267 = 2026-11-18.
+Day assignment: a printed puzzle date wins, then the puzzle number calibrated on the chat itself. One game is special-cased in `src/results/extract-results.js`: **Timeguessr** has one counter that does not reset at midnight, so its date comes from the hardcoded anchor #1267 = 2026-11-18.
 
 ```bash
 node scripts/make-sheet-csv.js results/202610.txt        # -> results/202610-sheet.csv
 node scripts/compare-sheet-csv.js results/202610-sheet.csv "results/dles - Listopad.csv"
 ```
 
-Two header rows (game, person), then one row per day of the month with the day number first. Columns: Centumth total, Majority crowd sync %, Size It Up total, MapTap final, Timeguessr total as `F+K` (Filip's post) and `N+I` (Iva's post), and — only when the month has Dokle posts — per person Dokle km plus `<name> - grad` (destination city, lowercase). Days or games nobody posted stay blank (the hand sheet sometimes holds `0` there). If someone posts a game twice for one day the last post wins (`--pick first` to change it) and a warning is printed. People are matched in `src/results/sheet.js` (`Ona Neka Iva…` is Iva).
+Two header rows (game, person), then one row per day of the month with the day number first. Columns: Centumth total, Majority crowd sync %, Size It Up total, MapTap final, Timeguessr total as `F+K` (Filip's post) and `N+I` (Iva's post), and four Dokle columns (one per person) that are always present and always empty: Dokle shares are no longer parsed from WhatsApp (they are recognised and skipped, not reported as unparsed), and the scores are filled in by hand. Days or games nobody posted show `0`. If someone posts a game twice for one day the last post wins (`--pick first` to change it) and a warning is printed. People are matched in `src/results/sheet.js` (`Ona Neka Iva…` is Iva).
 
 `compare-sheet-csv.js` reads only the left-hand table of a reference sheet and lists cells that differ, cells present on one side only, and `0` vs blank. Days the reference has no data for are skipped.
 
@@ -115,12 +115,12 @@ Two header rows (game, person), then one row per day of the month with the day n
 | `person`, `game`, `format` | `format` is `native` (the game's own text) or `app` (this app's compact format) |
 | `puzzle_no`, `puzzle_date` | As printed in the share, when present |
 | `score`, `max_score` | Primary result (see below) |
-| `pct` | Majority crowd sync %, GuessMyArt "beat %", Dokle "Dalje od %" |
+| `pct` | Majority crowd sync %, GuessMyArt "beat %" |
 | `s1`…`s5` | Per-round points (Centumth, MapTap, Size It Up, TimeGuessr); blank = ❌ |
 | `grid`, `solved`, `extra` | Emoji grid; 1/0 where the game has a win state; `key=value; …` extras (route, streak, category, …) |
 | `comment`, `dup`, `notes`, `raw`, `source_line` | Free text after the result; `k/n` when the same person/game/day appears more than once; variants and consistency warnings; the original share text; line in the export |
 
-`score` per game: Centumth total (/490); Majority stars (/5); MapTap final (/1000, rounds weighted 1,1,2,3,3); Size It Up total (/500); Top 5 items found (/5, `extra.misses` = ⬜); Trivmount 🟧 reached (/12); Framed the guess that hit 🟩 (1–6, blank if missed); GuessMyArt 🟩 count (/5 or /7); Dokle km (lower is better); Bandle solving guess (/6); TimeGuessr total (/50,000); Poople the N in `N/6` (6 is par).
+`score` per game: Centumth total (/490); Majority stars (/5); MapTap final (/1000, rounds weighted 1,1,2,3,3); Size It Up total (/500); Top 5 items found (/5, `extra.misses` = ⬜); Trivmount 🟧 reached (/12); Framed the guess that hit 🟩 (1–6, blank if missed); GuessMyArt 🟩 count (/5 or /7); Bandle solving guess (/6); TimeGuessr total (/50,000); Poople the N in `N/6` (6 is par).
 
 ## Manual cookies & localStorage (streaks / identity)
 

@@ -26,20 +26,15 @@ const SHEET_GAMES = [
   { id: "timeguessr", header: "Timeguessr", teams: true, value: (r) => r.score },
 ];
 
-// A day without a post for a person/game shows 0, as in the hand-made sheet.
+// A day without a post for a person/game shows 0, as in the hand-made sheet (not for manual columns).
 const MISSING = 0;
 
-const DOKLE = { id: "dokle", header: "Dokle" };
+// Dokle is not read from WhatsApp; its column is kept for manual entry and stays empty.
+const DOKLE_HEADER = "Dokle";
 
 function personLabel(name) {
   const p = PEOPLE.find((x) => x.match.test(name));
   return p ? p.label : null;
-}
-
-function dokleCity(row) {
-  const route = row.extra.route || "";
-  const dest = route.split("→")[1];
-  return dest ? dest.trim().toLowerCase() : "";
 }
 
 /**
@@ -59,7 +54,7 @@ function buildSheet(rows, yyyymm, opts = {}) {
   const taken = new Map();
   for (const r of rows) {
     if (!r.date.startsWith(prefix)) {
-      if (SHEET_GAMES.some((g) => g.id === r.game) || r.game === "dokle") {
+      if (SHEET_GAMES.some((g) => g.id === r.game)) {
         warnings.push(`row outside ${yyyymm} skipped: ${r.date} ${r.person} ${r.game} (line ${r.sourceLine})`);
       }
       continue;
@@ -71,14 +66,14 @@ function buildSheet(rows, yyyymm, opts = {}) {
     }
     const day = Number(r.date.slice(8, 10));
     const sheetGame = SHEET_GAMES.find((g) => g.id === r.game);
-    if (!sheetGame && r.game !== "dokle") continue;
+    if (!sheetGame) continue;
 
-    const slot = sheetGame && sheetGame.teams
+    const slot = sheetGame.teams
       ? TEAMS.find((t) => t.members.includes(label)).label
       : label;
     const key = `${r.game}|${slot}|${day}`;
-    const value = sheetGame ? sheetGame.value(r) : r.score;
-    const entry = { value, city: r.game === "dokle" ? dokleCity(r) : "", row: r, who: label };
+    const value = sheetGame.value(r);
+    const entry = { value, row: r, who: label };
     if (taken.has(key)) {
       const prev = taken.get(key);
       warnings.push(
@@ -95,7 +90,6 @@ function buildSheet(rows, yyyymm, opts = {}) {
     }
   }
 
-  const hasDokle = rows.some((r) => r.game === "dokle" && r.date.startsWith(prefix));
   const columns = [];
   for (const g of SHEET_GAMES) {
     if (g.people) {
@@ -104,11 +98,8 @@ function buildSheet(rows, yyyymm, opts = {}) {
       for (const t of TEAMS) columns.push({ game: g.id, header: g.header, name: t.label, slot: t.label });
     }
   }
-  if (hasDokle) {
-    for (const p of PEOPLE) {
-      columns.push({ game: "dokle", header: DOKLE.header, name: p.label, slot: p.label, part: "km" });
-      columns.push({ game: "dokle", header: DOKLE.header, name: `${p.label} - grad`, slot: p.label, part: "city" });
-    }
+  for (const p of PEOPLE) {
+    columns.push({ game: "dokle", header: DOKLE_HEADER, name: p.label, slot: p.label, manual: true });
   }
 
   const table = [];
@@ -116,8 +107,8 @@ function buildSheet(rows, yyyymm, opts = {}) {
     table.push({
       day,
       values: columns.map((c) => {
+        if (c.manual) return "";
         const e = cells.get(`${c.game}|${c.slot}|${day}`);
-        if (c.part === "city") return e ? e.city : "";
         if (!e) return MISSING;
         return e.value === "" || e.value === undefined ? "" : e.value;
       }),

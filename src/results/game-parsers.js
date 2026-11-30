@@ -583,63 +583,33 @@ function parseGuessMyArt(L, i, ctx) {
 }
 
 // ---------------------------------------------------------------------------
-// Dokle?
-// native: `Dokle? #13 · 494 km` / `📍 Vukovar → Pazin` / `🏆 Dalje od 74 % igrača` / `🚌 🚲 🚶 🚶` rows
+// Dokle? is no longer read from WhatsApp (the sheet's Dokle column is filled in
+// by hand). Its shares are only recognised so they are skipped instead of being
+// reported as unparsed noise; no values are extracted.
+// native: `Dokle? #13 · 494 km` / `📍 A → B` / `🏆 Dalje od 74 % igrača` / `🚌 🚲 🚶 🚶` rows / url
 // app:    `494 km` / `📍 …` / `🏆 …` / rows
-// Score = km (lower is better); pct = "Dalje od N %" (beat N% of players).
 // ---------------------------------------------------------------------------
 
 const DOKLE_ROW = new RegExp(`^(?:${PICTO}\\uFE0F? ?)+$`, "u");
 
-function parseDokleBody(L, j, row) {
-  let k = j;
-  const route = /^📍 (.+?) → (.+?)(?: ([🏁🙃]))?$/u.exec(L[k] || "");
-  if (!route) return null;
-  row.extra.route = `${route[1]} → ${route[2]}`;
-  if (route[3]) row.extra.finish = route[3];
-  k++;
-  const trophy = /^🏆 (.+)$/u.exec(L[k] || "");
-  if (trophy) {
-    const pct = /^Dalje od (\d{1,3}) ?% igrača$/.exec(trophy[1]);
-    if (pct) row.pct = Number(pct[1]);
-    else row.notes.push(`unrecognised trophy line "${trophy[1]}"`);
-    k++;
+function skipDokle(L, i) {
+  let k;
+  if (/^(?:Dokle|Докле)\??\s+#\d+ [·•] \d+ km$/u.test(L[i])) {
+    k = i + 1;
+  } else if (/^\d+ km$/.test(L[i]) && /^📍 /u.test(L[i + 1] || "")) {
+    k = i + 1;
+  } else if (/^https?:\/\/(?:www\.)?dokle\.eu\/?$/i.test(L[i])) {
+    return { consumed: 1 };
   } else {
-    row.notes.push("no trophy line");
+    return null;
   }
-  let rowsStart = k;
-  if (L[k] === "") rowsStart = k + 1;
-  const rows = [];
-  let r = rowsStart;
-  while (r < L.length && L[r] !== "" && DOKLE_ROW.test(L[r])) {
-    rows.push(L[r]);
-    r++;
-  }
-  if (rows.length) {
-    row.grid = rows.join(" / ");
-    row.extra.legs = rows.reduce((acc, line) => acc + line.split(" ").length, 0);
-    k = r;
-  }
-  return k;
-}
-
-function parseDokle(L, i) {
-  const title = /^(?:Dokle|Докле)\??\s+#(\d+) [·•] (\d+) km$/u.exec(L[i]);
-  if (title) {
-    const row = baseRow("dokle", "native");
-    row.puzzleNo = Number(title[1]);
-    row.score = Number(title[2]);
-    const end = parseDokleBody(L, i + 1, row);
-    if (end === null) return null;
-    return { consumed: end - i + urlLinesAfter(L, end, /dokle\.eu/i), row };
-  }
-  const km = /^(\d+) km$/.exec(L[i]);
-  if (!km || !/^📍 /u.test(L[i + 1] || "")) return null;
-  const row = baseRow("dokle", "app");
-  row.score = Number(km[1]);
-  const end = parseDokleBody(L, i + 1, row);
-  if (end === null) return null;
-  return { consumed: end - i, row };
+  if (/^📍 /u.test(L[k] || "")) k++;
+  if (/^🏆 /u.test(L[k] || "")) k++;
+  let r = L[k] === "" ? k + 1 : k;
+  const rowsStart = r;
+  while (r < L.length && L[r] !== "" && DOKLE_ROW.test(L[r])) r++;
+  if (r > rowsStart) k = r;
+  return { consumed: k - i + urlLinesAfter(L, k, /dokle\.eu/i) };
 }
 
 // ---------------------------------------------------------------------------
@@ -770,14 +740,17 @@ const GAME_PARSERS = [
   { id: "trivmount", parse: parseTrivmount },
   { id: "framed", parse: parseFramed },
   { id: "guessmyart", parse: parseGuessMyArt },
-  { id: "dokle", parse: parseDokle },
   { id: "bandle", parse: parseBandle },
   { id: "timeguessr", parse: parseTimeguessr },
   { id: "poople", parse: parsePoople },
 ];
 
+// Games whose shares are recognised and skipped: not extracted, not reported.
+const IGNORED_SHARES = [{ id: "dokle", skip: skipDokle }];
+
 module.exports = {
   GAME_PARSERS,
+  IGNORED_SHARES,
   parseLooseDate,
   parseCentumth,
   parseMajority,
@@ -787,7 +760,7 @@ module.exports = {
   parseTrivmount,
   parseFramed,
   parseGuessMyArt,
-  parseDokle,
+  skipDokle,
   parseBandle,
   parseTimeguessr,
   parsePoople,

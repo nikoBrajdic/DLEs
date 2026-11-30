@@ -4,7 +4,7 @@
  * like results, resolves puzzle dates and flags duplicates.
  */
 
-const { GAME_PARSERS } = require("./game-parsers");
+const { GAME_PARSERS, IGNORED_SHARES } = require("./game-parsers");
 
 const RESULT_GLYPHS = /[🟥🟧🟨🟩🟦🟪🟫⬛⬜🟢🟠🟡🔵🎯⭐☆★🎥🎨📍🏆🥇🥈🥉]/u;
 
@@ -27,7 +27,6 @@ const GAME_TITLES = new RegExp(
     String.raw`^Trivmount #\d+`,
     String.raw`^Framed #\d+`,
     String.raw`^GuessMyArt \d`,
-    String.raw`^(?:Dokle|Докле)\??\s+#\d+`,
     String.raw`^Bandle #\d+`,
     String.raw`^TimeGuessr #\d+`,
     String.raw`^Poople #\d+`,
@@ -92,6 +91,8 @@ function scanMessage(bodyLines, ctx) {
   const origOf = (from, to) => [...new Set(entries.slice(from, to).map((e) => e.orig))];
   const blocks = [];
   const leftovers = [];
+  const ignoredShares = [];
+  const ignoredSpans = [];
   let i = 0;
   while (i < L.length) {
     if (L[i] === "") {
@@ -104,6 +105,13 @@ function scanMessage(bodyLines, ctx) {
       if (result) hits.push({ id: p.id, result });
     }
     if (!hits.length) {
+      const ignored = IGNORED_SHARES.map((g) => ({ id: g.id, result: g.skip(L, i) })).find((g) => g.result);
+      if (ignored) {
+        ignoredShares.push(ignored.id);
+        ignoredSpans.push({ start: i, end: i + ignored.result.consumed });
+        i += ignored.result.consumed;
+        continue;
+      }
       leftovers.push({ idx: i, text: L[i] });
       i++;
       continue;
@@ -127,7 +135,7 @@ function scanMessage(bodyLines, ctx) {
     i = end;
   }
 
-  attachComments(blocks, leftovers);
+  attachComments(blocks, leftovers, ignoredSpans);
 
   const fragments = [];
   let run = [];
@@ -149,16 +157,18 @@ function scanMessage(bodyLines, ctx) {
   }
   flush();
 
-  return { blocks, leftovers, fragments };
+  return { blocks, leftovers, fragments, ignoredShares };
 }
 
-function attachComments(blocks, leftovers) {
+function attachComments(blocks, leftovers, ignoredSpans = []) {
   if (!blocks.length) return;
+  const owners = [...blocks, ...ignoredSpans.map((b) => ({ ...b, ignored: true }))].sort((a, b) => a.start - b.start);
   for (const l of leftovers) {
-    let owner = blocks[0];
-    for (const b of blocks) {
+    let owner = owners[0];
+    for (const b of owners) {
       if (b.end <= l.idx) owner = b;
     }
+    if (owner.ignored) continue;
     owner.comments = owner.comments || [];
     owner.comments.push(l.text);
   }
@@ -177,13 +187,6 @@ function fromOrdinal(n) {
 }
 
 /**
- * Games whose puzzle number is not trusted to follow the calendar day are dated
- * by the message instead (Dokle was renumbered mid-month and its numbers are
- * unreliable).
- */
-const DATED_BY_MESSAGE = new Set(["dokle"]);
-
-/**
  * Games with one continuous counter that does not reset at midnight. The
  * anchor is a known puzzle number and the day it was played, which fixes the
  * date of every other number (Timeguessr #1267 was 2026-11-18).
@@ -193,12 +196,11 @@ const FIXED_ANCHORS = {
 };
 
 /**
- * Dokle takes the message date; Timeguessr takes the date its fixed anchor
- * implies. Otherwise prefer the date printed in the share, then the date
+ * Timeguessr takes the date its fixed anchor implies. Otherwise prefer the date printed in the share, then the date
  * implied by the puzzle number, then the message date. Puzzle numbers are calibrated on the file's
  * own messages: an offset (message day minus puzzle number) seen at least 3
  * times and by 25% of the game's numbered rows is trusted. A game may have
- * several (Dokle renumbered mid-month); late posts stay a minority.
+ * several (a game renumbered mid-month); late posts stay a minority.
  * Each row uses the trusted offset that lands closest to its message date,
  * within 3 days.
  */
@@ -228,10 +230,7 @@ function resolveDates(rows) {
           .map((o) => o + r.puzzleNo)
           .sort((a, b) => Math.abs(a - ordinal(r.messageDate)) - Math.abs(b - ordinal(r.messageDate)))[0];
     const anchor = FIXED_ANCHORS[r.game];
-    if (DATED_BY_MESSAGE.has(r.game)) {
-      r.date = r.messageDate;
-      r.dateSource = "message";
-    } else if (anchor && r.puzzleNo !== "") {
+    if (anchor && r.puzzleNo !== "") {
       r.date = fromOrdinal(ordinal(anchor.date) + (r.puzzleNo - anchor.puzzleNo));
       r.dateSource = "puzzle_no";
     } else if (r.puzzleDate) {
@@ -293,6 +292,7 @@ function extractAll(parsed, opts = {}) {
     withResults: 0,
     unparsedMessages: 0,
     unparsedFragments: 0,
+    ignored: {},
   };
 
   parsed.messages.forEach((msg, order) => {
@@ -306,7 +306,7 @@ function extractAll(parsed, opts = {}) {
     }
     const named = msg.sender === "You" ? you : msg.sender;
     const person = aliases[named] || named;
-    const { blocks, leftovers, fragments } = scanMessage(msg.bodyLines, {
+    const { blocks, leftovers, fragments, ignoredShares } = scanMessage(msg.bodyLines, {
       messageDate: msg.date,
     });
     for (const b of blocks) {
@@ -325,8 +325,9 @@ function extractAll(parsed, opts = {}) {
       });
     }
 
+    for (const id of ignoredShares) stats.ignored[id] = (stats.ignored[id] || 0) + 1;
     if (blocks.length) stats.withResults++;
-    else if (!fragments.length) stats.chatOnly++;
+    else if (!fragments.length && !ignoredShares.length) stats.chatOnly++;
     if (fragments.length) {
       if (!blocks.length) stats.unparsedMessages++;
       for (const f of fragments) {

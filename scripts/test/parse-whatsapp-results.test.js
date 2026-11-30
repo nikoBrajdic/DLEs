@@ -200,21 +200,24 @@ test("guessmyart: Croatian and English dates, 5 or 7 drawings, app format", () =
   assert.equal(app.pct, 83);
 });
 
-test("dokle: native, app, and app without trophy line", () => {
-  const native = single(
+test("dokle: shares are skipped silently, not parsed and not reported as unparsed", () => {
+  const shares = [
     "Dokle? #13 · 494 km\n📍 Vukovar → Pazin\n🏆 Dalje od 74 % igrača\n\n🚌 🚲 🚶 🚶\n🚌 🚌 🚌 🚆\n\nhttps://dokle.eu",
-    "dokle"
-  );
-  assert.equal(native.puzzleNo, 13);
-  assert.equal(native.score, 494);
-  assert.equal(native.pct, 74);
-  assert.equal(native.extra.route, "Vukovar → Pazin");
-  assert.equal(native.extra.legs, 8);
-  const app = single("803 km\n📍 Vukovar → Primošten\n🏆 Dalje od 95 % igrača\n\n🚌 🚲 🚗 🚌\n🚌 🚌 🚌 🚌", "dokle");
-  assert.equal(app.format, "app");
-  assert.equal(app.pct, 95);
-  const bare = single("768 km\n📍 Vukovar → Vodice\n\n🚌 🚌 🚶 🚌", "dokle");
-  assert.match(bare.notes.join(";"), /no trophy/);
+    "803 km\n📍 Vukovar → Primošten\n🏆 Dalje od 95 % igrača\n\n🚌 🚲 🚗 🚌\n🚌 🚌 🚌 🚌",
+    "768 km\n📍 Vukovar → Vodice\n\n🚌 🚌 🚶 🚌",
+  ];
+  for (const text of shares) {
+    const r = scan(text);
+    assert.equal(r.blocks.length, 0);
+    assert.equal(r.fragments.length, 0);
+    assert.equal(r.leftovers.length, 0);
+    assert.deepEqual(r.ignoredShares, ["dokle"]);
+  }
+  const mixed = scan("Centumth Nov 5, 2026 - Topic\n🎯 97 | 🟠 20 | ❌ | ❌ | ❌\nTotal: 117/490\nhttps://www.centumth.com\nDokle? #13 · 494 km\n📍 A → B\n\n🚌 🚲");
+  assert.equal(mixed.blocks.length, 1);
+  assert.equal(mixed.blocks[0].row.game, "centumth");
+  assert.equal(mixed.fragments.length, 0);
+  assert.equal(mixed.ignoredShares.length, 1);
 });
 
 test("bandle, timeguessr and poople native shares", () => {

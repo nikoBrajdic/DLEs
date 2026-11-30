@@ -31,11 +31,11 @@ function sheet(text = CHAT, ym = "202610") {
   return buildSheet(extractAll(parsed).rows, ym);
 }
 
-test("sheet: two header rows, one row per day, people in sheet order, no Dokle columns without Dokle", () => {
+test("sheet: two header rows, one row per day, people in sheet order, empty Dokle columns", () => {
   const csv = sheetToCsv(sheet()).split("\n");
-  assert.equal(csv[0], ",centumth,,,,majority,,,,size it up,,,,maptap,,,,Timeguessr,");
-  assert.equal(csv[1], ",Filip,Karla,Iva,Niko,Filip,Karla,Iva,Niko,Filip,Karla,Iva,Niko,Filip,Karla,Iva,Niko,F+K,N+I");
-  assert.equal(csv[2], "1,117,0,0,0,0,0,69,0,0,0,0,0,0,0,0,0,0,3000");
+  assert.equal(csv[0], ",centumth,,,,majority,,,,size it up,,,,maptap,,,,Timeguessr,,Dokle,,,");
+  assert.equal(csv[1], ",Filip,Karla,Iva,Niko,Filip,Karla,Iva,Niko,Filip,Karla,Iva,Niko,Filip,Karla,Iva,Niko,F+K,N+I,Filip,Karla,Iva,Niko");
+  assert.equal(csv[2], "1,117,0,0,0,0,0,69,0,0,0,0,0,0,0,0,0,0,3000,,,,");
   assert.equal(csv.length, 31 + 2 + 1);
 });
 
@@ -46,7 +46,7 @@ test("sheet: Majority records crowd sync, repeated posts use the last one", () =
   assert.equal(s.warnings.length, 1);
 });
 
-test("sheet: Dokle adds km and destination city columns when present", () => {
+test("sheet: Dokle column is always present for manual entry, empty (no 0), and chat Dokle shares are ignored", () => {
   const text = [
     "[11/3/26, 9:00:00 AM] Karla Čižmešija: Dokle? #14 · 600 km",
     "📍 Vukovar → Otočac",
@@ -56,9 +56,10 @@ test("sheet: Dokle adds km and destination city columns when present", () => {
   ].join("\n");
   const s = sheet(text, "202611");
   const csv = sheetToCsv(s).split("\n");
-  assert.match(csv[0], /,Dokle,/);
-  assert.match(csv[1], /,Karla,Karla - grad,Iva,/);
-  assert.match(csv[4], /,0,,600,otočac,0,,0,$/);
+  assert.match(csv[0], /,Dokle,,,$/);
+  assert.equal(csv[1].split(",").slice(-4).join(","), "Filip,Karla,Iva,Niko");
+  assert.equal(csv[4].split(",").slice(-4).join(","), ",,,");
+  assert.equal(csv[4].split(",").length, 1 + 4 * 4 + 2 + 4);
 });
 
 test("compare: matches, differences and 0-vs-blank are told apart; extra columns are ignored", () => {
@@ -87,13 +88,8 @@ test("runTranscript: one call yields detailed CSV, sheet CSV and log; month foll
   assert.equal(runTranscript(CHAT, { fileName: "202610.txt" }).yyyymm, "202610");
 });
 
-test("dates: Dokle follows the message date, Timeguessr its fixed anchor (#1267 = 2026-11-18)", () => {
+test("dates: Timeguessr follows its fixed anchor (#1267 = 2026-11-18)", () => {
   const text = [
-    "[11/20/26, 12:30:00 AM] Karla Čižmešija: Dokle? #999 · 600 km",
-    "📍 Vukovar → Otočac",
-    "🏆 Dalje od 70 % igrača",
-    "",
-    "🚌 🚲 🚶 🚶",
     "[11/21/26, 9:00:00 AM] Filip Kovačić: TimeGuessr #1267 — 33,479/50,000",
     "",
     "1⃣ 🏆6.223 · 📅 1y · 🌍 2564.7km",
@@ -103,9 +99,6 @@ test("dates: Dokle follows the message date, Timeguessr its fixed anchor (#1267 
     "5⃣ 🏆9.478 · 📅 4y · 🌍 1.0km",
   ].join("\n");
   const { rows } = extractAll(parseExport(text, { monthHint: 11 }));
-  const dokle = rows.find((r) => r.game === "dokle");
-  assert.equal(dokle.date, "2026-11-20");
-  assert.equal(dokle.dateSource, "message");
   const tg = rows.find((r) => r.game === "timeguessr");
   assert.equal(tg.date, "2026-11-18");
   assert.equal(tg.dateSource, "puzzle_no");
