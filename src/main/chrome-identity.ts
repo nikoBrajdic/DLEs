@@ -48,6 +48,8 @@ const GAME_ORIGINS: Record<string, string> = {
   "framed.wtf": "https://framed.wtf/",
   "guessmyart.com": "https://guessmyart.com/",
   "dokle.eu": "https://dokle.eu/",
+  "farflung.game": "https://farflung.game/",
+  "oddling.io": "https://oddling.io/",
 };
 
 function dumpPath(): string {
@@ -85,6 +87,8 @@ function inferOriginFromKeys(keys: string[]): string | null {
   if (keys.some((k) => /dokle|sb-gjutimwdpdojhkzoljkk/i.test(k))) {
     return "https://dokle.eu";
   }
+  if (keys.some((k) => /^farflung:/i.test(k))) return "https://farflung.game";
+  if (keys.some((k) => /^oddling[-_:]/i.test(k))) return "https://oddling.io";
   return null;
 }
 

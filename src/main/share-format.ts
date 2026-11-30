@@ -27,6 +27,10 @@
  *
  *   🚌 🚲 🚗 🚌
  *   🚌 🚌 🚌 🚌
+ *
+ *   🚀 🟩⬜⬛⬜🟪🟨⬜ - 242/700
+ *
+ *   🧭 195/500 km - Uncommon · Rare · Miss · Rare · Miss
  */
 
 /**
@@ -56,6 +60,10 @@ export function sanitizeShare(gameId: string, raw: string): string {
       return sanitizeGuessMyArt(text);
     case "dokle":
       return sanitizeDokle(text);
+    case "oddling":
+      return sanitizeOddling(text);
+    case "farflung":
+      return sanitizeFarflung(text);
     default:
       // Unknown game: do not invent score parsing — only strip URLs.
       return stripUrls(text);
@@ -332,6 +340,63 @@ function sanitizeDokle(text: string): string {
   return out.join("\n") || stripUrls(text);
 }
 
+const ODDLING_TILES = "🟨🟪🟩🟦⬜⬛";
+
+/**
+ * Oddling: `🚀 🟩⬜⬛⬜🟪🟨⬜ - 242/700` — one tile per mission (⬛ no answer,
+ * ⬜ <25, 🟦 ≥25, 🟩 ≥50, 🟪 ≥75, 🟨 ≥95 points of 100) and the total.
+ * Drops the `oddling. ✦ DATE` title, the missions-landed line, tagline and URL.
+ * Idempotent on its own compact line.
+ */
+function sanitizeOddling(text: string): string {
+  const lines = normalizedLines(text).map((l) => l.replace(/\uFE0F/g, ""));
+  const tileRun = new RegExp(`^[${ODDLING_TILES}]{7}$`, "u");
+  let tiles = "";
+  let total = "";
+  for (const line of lines) {
+    const t = line.match(/(\d+)\s*\/\s*700\b/);
+    if (t && !total) total = `${t[1]}/700`;
+    const compact = line.replace(/^🚀\s*/u, "").replace(/\s+-\s+\d+\s*\/\s*700.*$/, "");
+    const bare = compact.replace(/\s+/g, "");
+    if (!tiles && tileRun.test(bare)) tiles = bare;
+  }
+  if (tiles && total) return `🚀 ${tiles} - ${total}`;
+  if (tiles) return `🚀 ${tiles}`;
+  if (total) return `🚀 ${total}`;
+  return stripUrls(text);
+}
+
+const FARFLUNG_TIERS = ["miss", "common", "well known", "uncommon", "rare", "elusive", "farflung"];
+
+/**
+ * Farflung: `🧭 195/500 km - Uncommon · Rare · Miss · Rare · Miss` — distance
+ * over the daily edge, then each pin's rarity. A trailing `*` on the km marks
+ * a run with assists and is kept. Drops `Farflung #N`, the share link and URL.
+ * Idempotent on its own compact line.
+ */
+function sanitizeFarflung(text: string): string {
+  const lines = normalizedLines(text);
+  let km = "";
+  let tiers = "";
+  for (const line of lines) {
+    const m = line.match(/(\d[\d,]*)\s*\/\s*(\d[\d,]*)\s*km(\**)/i);
+    if (m && !km) km = `${m[1].replace(/,/g, "")}/${m[2].replace(/,/g, "")} km${m[3]}`;
+    const rest = (m ? line.slice(m.index! + m[0].length) : line).replace(/^\s*[-–—]\s*/, "");
+    const parts = rest.split(/\s*[·•]\s*/).map((p) => p.trim()).filter(Boolean);
+    if (
+      !tiers &&
+      parts.length > 0 &&
+      parts.every((p) => FARFLUNG_TIERS.includes(p.toLowerCase()))
+    ) {
+      tiers = parts.join(" · ");
+    }
+  }
+  if (km && tiers) return `🧭 ${km} - ${tiers}`;
+  if (km) return `🧭 ${km}`;
+  if (tiers) return `🧭 ${tiers}`;
+  return stripUrls(text);
+}
+
 /**
  * True when clipboard looks like our multi-game WhatsApp paste (do not re-ingest).
  * Must NOT flag a single game's share:
@@ -350,6 +415,8 @@ export function looksLikeWhatsAppWrapup(text: string): boolean {
     /^[🟥🟧🟨🟩🟦]+$/mu, // topfive
     /^[🟧🟥⬛]{6,}$/mu, // trivmount
     /(?:^Dokle|^Докле|📍\s*.+→)/imu, // dokle
+    /\d+\s*\/\s*700\b/, // oddling
+    /\d+\s*\/\s*\d+\s*km\b/i, // farflung
   ];
   const hits = families.filter((re) => re.test(text)).length;
   if (hits >= 2) return true;

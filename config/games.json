@@ -159,9 +159,42 @@
         "^Dokle",
         "^Докле",
         "📍 .+→",
-        "\\d+\\s*km"
+        "(?<![\\d/,.])\\d+\\s*km"
       ],
       "notes": "Preload. Share = Podijeli rezultat. Sanitize keeps km, 📍 route, full trophy line, emoji rows."
+    },
+    {
+      "id": "oddling",
+      "name": "Oddling",
+      "url": "https://oddling.io/",
+      "favicon": "icons/oddling.svg",
+      "preload": true,
+      "shareButtonSelector": "#share-button",
+      "doneSelectors": [
+        "body[data-mode=\"done\"]",
+        "#report:not([hidden])"
+      ],
+      "clipboardPatterns": [
+        "^oddling\\. ✦",
+        "\\d+/700 points"
+      ],
+      "notes": "Preload. Share copies the report PNG first; page patch hides share sheet/image clipboard/download so the text path (writeText) runs. Sanitize keeps 🚀 + 7 tiles + total."
+    },
+    {
+      "id": "farflung",
+      "name": "Farflung",
+      "url": "https://farflung.game/",
+      "favicon": "icons/farflung.svg",
+      "preload": true,
+      "shareButtonSelector": "button.camp-share",
+      "doneSelectors": [
+        "button.camp-share"
+      ],
+      "clipboardPatterns": [
+        "^Farflung (?:#\\d+|∞) ·",
+        "\\d+/\\d+ km"
+      ],
+      "notes": "Preload. Sourcepoint CMP (Accept All). Page patch hides ad leaderboard and answers the Keep your results? prompt. Sanitize keeps 🧭 km + rarity tiers."
     }
   ]
 }

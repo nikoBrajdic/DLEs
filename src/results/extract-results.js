@@ -10,7 +10,7 @@ const RESULT_GLYPHS = /[🟥🟧🟨🟩🟦🟪🟫⬛⬜🟢🟠🟡🔵🎯�
 
 // Share URLs the games append to their text. Used to split glued-together
 // pastes and to spot a leftover bare share URL.
-const KNOWN_SHARE_URL = String.raw`https?://(?:www\.)?(?:centumth\.com|majoritygame\.com|trivmount\.com|framed\.wtf|guessmyart\.com|dokle\.eu|bandle\.app|poople\.io|timeguessr\.com|magnitudle\.com/size-it-up|topfivetrivia\.com/\?utm_medium=share|maptap\.gg)`;
+const KNOWN_SHARE_URL = String.raw`https?://(?:www\.)?(?:centumth\.com|majoritygame\.com|trivmount\.com|framed\.wtf|guessmyart\.com|dokle\.eu|bandle\.app|poople\.io|timeguessr\.com|magnitudle\.com/size-it-up|topfivetrivia\.com/\?utm_medium=share|maptap\.gg|farflung\.game|oddling\.io)`;
 const GLUED_AFTER_URL = new RegExp(`(${KNOWN_SHARE_URL})(?=\\p{L})`, "giu");
 const BARE_SHARE_URL = new RegExp(`^${KNOWN_SHARE_URL}/?$`, "i");
 const URL_TOKEN = /\s*(https?:\/\/\S+)\s*/;
@@ -30,6 +30,8 @@ const GAME_TITLES = new RegExp(
     String.raw`^Bandle #\d+`,
     String.raw`^TimeGuessr #\d+`,
     String.raw`^Poople #\d+`,
+    String.raw`^oddling\. ✦`,
+    String.raw`^Farflung (?:#\d+|∞)`,
   ].join("|"),
   "i"
 );

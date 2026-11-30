@@ -36,7 +36,7 @@ import {
 } from "./chrome-identity";
 import { runTranscript } from "../results/report";
 import { tryDismissConsent } from "./consent-dismiss";
-import { CONSENT_AND_ADS_JS, hardenGameSession } from "./game-page-harden";
+import { CONSENT_AND_ADS_JS, GAME_PAGE_PATCHES, hardenGameSession } from "./game-page-harden";
 import type { DayState, GameConfig, WindowMode } from "../shared/types";
 
 // Quantcast Choice stores consent on third-party domains; Chromium's
@@ -398,6 +398,9 @@ function createWindow(): void {
     },
   });
 
+  // Each BrowserView adds its own close/resize listeners to the window.
+  mainWindow.setMaxListeners(64);
+
   // Host window is empty — chrome lives in left/right peek rails.
   void mainWindow.loadURL(
     "data:text/html,<html><body style='margin:0;background:#1a1d23'></body></html>"
@@ -615,6 +618,14 @@ async function hardenGamePage(gameId: string, wc: Electron.WebContents): Promise
   if (gameId === "dokle") {
     try {
       await wc.executeJavaScript(DOKLE_GSI_PATCH_JS, true);
+    } catch {
+      // ignore
+    }
+  }
+  const patch = GAME_PAGE_PATCHES[gameId];
+  if (patch) {
+    try {
+      await wc.executeJavaScript(patch, true);
     } catch {
       // ignore
     }
@@ -984,9 +995,33 @@ async function tryIngestExistingShare(game: GameConfig): Promise<boolean> {
   return false;
 }
 
+/** Farflung opens on its landing page once today is finished; the Share button lives in the results view behind this one. */
+async function revealFinishedResults(game: GameConfig): Promise<void> {
+  if (game.id !== "farflung") return;
+  const view = views.get(game.id);
+  if (!view || view.webContents.isDestroyed()) return;
+  try {
+    const clicked = await view.webContents.executeJavaScript(
+      `(() => {
+        if (document.querySelector("button.camp-share")) return false;
+        const b = Array.from(document.querySelectorAll("button")).find((x) =>
+          /^view today.?s results$/i.test((x.textContent || "").replace(/\\s+/g, " ").trim()));
+        if (!b) return false;
+        b.click();
+        return true;
+      })()`,
+      true
+    );
+    if (clicked) await sleep(1500);
+  } catch {
+    // page may still be loading
+  }
+}
+
 async function clickShareButton(game: GameConfig): Promise<boolean> {
   const view = views.get(game.id);
   if (!view || view.webContents.isDestroyed()) return false;
+  await revealFinishedResults(game);
   const selector = JSON.stringify(game.shareButtonSelector);
   try {
     return Boolean(
@@ -1005,7 +1040,7 @@ async function clickShareButton(game: GameConfig): Promise<boolean> {
           if (byText) { byText.click(); return true; }
           // Majority / GuessMyArt / Dokle: class is definitive.
           const byClass = document.querySelector(
-            "button.recap__share, button.share-btn, pre.share + .row button"
+            "button.recap__share, button.share-btn, pre.share + .row button, button.camp-share, #share-button"
           );
           if (byClass) { byClass.click(); return true; }
           const el = document.querySelector(${selector});
@@ -1105,8 +1140,9 @@ const DONE_PROBE = `
   // Heuristic: visible Share / Share result buttons (label text only)
   const buttons = Array.from(document.querySelectorAll("button"));
   return buttons.some((b) => {
+    if (b.getClientRects().length === 0) return false;
     const t = (b.textContent || "").replace(/\\s+/g, " ").trim();
-    return /^(share|share link|share result|share my score|copied!?|podijeli rezultat|podeli rezultat|kopirano!?)$/i.test(t);
+    return /^(share|share link|share result|share my score|copied!?|podijeli rezultat|podeli rezultat|kopirano!?|view today.?s results)$/i.test(t);
   });
 })()
 `;

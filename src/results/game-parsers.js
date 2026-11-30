@@ -731,6 +731,89 @@ function parsePoople(L, i) {
   return { consumed: k - i + urlLinesAfter(L, k, /poople\.io/i), row };
 }
 
+// ---------------------------------------------------------------------------
+// Oddling (oddling.io) — seven estimation missions, 100 points each
+// native: `oddling. ✦ 2026-11-30` / `242/700 points · 6/7 missions landed` / `🟩⬜⬛⬜🟪🟨⬜` / tagline / url
+// app:    `🚀 🟩⬜⬛⬜🟪🟨⬜ - 242/700`
+// Tiles: ⬛ no answer, ⬜ <25, 🟦 >=25, 🟩 >=50, 🟪 >=75, 🟨 >=95 points.
+// Score = total points (/700).
+// ---------------------------------------------------------------------------
+
+const ODDLING_RUN = /^[🟨🟪🟩🟦⬜⬛]{7}$/u;
+
+function finishOddling(row, tiles, total) {
+  row.grid = tiles;
+  row.score = total;
+  row.maxScore = 700;
+  row.extra.landed = [...tiles].filter((t) => t !== "⬛").length;
+}
+
+function parseOddling(L, i) {
+  const title = /^oddling\. ✦ (\d{4}-\d{2}-\d{2})(?: · bonus (\d+))?$/u.exec(L[i]);
+  if (title) {
+    const points = /^(\d+)\/700 points · (\d)\/7 missions landed$/u.exec(L[i + 1] || "");
+    if (!points || !ODDLING_RUN.test(L[i + 2] || "")) return null;
+    const row = baseRow("oddling", "native");
+    row.puzzleDate = title[1];
+    finishOddling(row, L[i + 2], Number(points[1]));
+    if (title[2]) row.notes.push(`bonus run ${title[2]}`);
+    if (Number(points[2]) !== row.extra.landed) row.notes.push(`landed ${points[2]} != tiles ${row.extra.landed}`);
+    let k = i + 3;
+    if (/^How far can your estimates fly\?$/u.test(L[k] || "")) k++;
+    return { consumed: k - i + urlLinesAfter(L, k, /oddling\.io/i), row };
+  }
+  const app = /^🚀 ([🟨🟪🟩🟦⬜⬛]{7}) - (\d+)\/700$/u.exec(L[i]);
+  if (!app) return null;
+  const row = baseRow("oddling", "app");
+  finishOddling(row, app[1], Number(app[2]));
+  return { consumed: 1, row };
+}
+
+// ---------------------------------------------------------------------------
+// Farflung (farflung.game) — five country pins, rarer answers travel further
+// native: `Farflung #57 · 195/500 km` / `Uncommon · Rare · Miss · Rare · Miss` / `https://farflung.game/s/<token>?e=57`
+// app:    `🧭 195/500 km - Uncommon · Rare · Miss · Rare · Miss`
+// A `*` after km marks a run with assists; `∞` instead of #N is not the daily.
+// Score = km travelled (higher is better), max = the daily edge (500).
+// ---------------------------------------------------------------------------
+
+const FARFLUNG_TIERS = ["miss", "common", "well known", "uncommon", "rare", "elusive", "farflung"];
+
+function farflungTiers(text) {
+  const parts = text.split(/ [·•] /u).map((p) => p.trim());
+  return parts.length && parts.every((p) => FARFLUNG_TIERS.includes(p.toLowerCase())) ? parts : null;
+}
+
+function finishFarflung(row, km, edge, stars, tiers) {
+  row.score = Number(km.replace(/,/g, ""));
+  row.maxScore = Number(edge.replace(/,/g, ""));
+  row.extra.tiers = tiers.join(" · ");
+  row.extra.misses = tiers.filter((t) => t.toLowerCase() === "miss").length;
+  row.slots = [...tiers.map((t) => FARFLUNG_TIERS.indexOf(t.toLowerCase())), "", "", "", "", ""].slice(0, 5);
+  if (stars) row.notes.push("assisted run (*)");
+  if (tiers.length !== 5) row.notes.push(`${tiers.length} pins`);
+}
+
+function parseFarflung(L, i) {
+  const title = /^Farflung (?:#(\d+)|(∞)) [·•] ([\d,]+)\/([\d,]+) km(\**)$/u.exec(L[i]);
+  if (title) {
+    const tiers = farflungTiers(L[i + 1] || "");
+    if (!tiers) return null;
+    const row = baseRow("farflung", "native");
+    if (title[1]) row.puzzleNo = Number(title[1]);
+    else row.notes.push("not the daily (∞)");
+    finishFarflung(row, title[3], title[4], title[5], tiers);
+    return { consumed: 2 + urlLinesAfter(L, i + 2, /farflung\.game/i), row };
+  }
+  const app = /^🧭 ([\d,]+)\/([\d,]+) km(\**) - (.+)$/u.exec(L[i]);
+  if (!app) return null;
+  const tiers = farflungTiers(app[4]);
+  if (!tiers) return null;
+  const row = baseRow("farflung", "app");
+  finishFarflung(row, app[1], app[2], app[3], tiers);
+  return { consumed: 1, row };
+}
+
 const GAME_PARSERS = [
   { id: "centumth", parse: parseCentumth },
   { id: "majority", parse: parseMajority },
@@ -743,6 +826,8 @@ const GAME_PARSERS = [
   { id: "bandle", parse: parseBandle },
   { id: "timeguessr", parse: parseTimeguessr },
   { id: "poople", parse: parsePoople },
+  { id: "oddling", parse: parseOddling },
+  { id: "farflung", parse: parseFarflung },
 ];
 
 // Games whose shares are recognised and skipped: not extracted, not reported.
@@ -764,4 +849,6 @@ module.exports = {
   parseBandle,
   parseTimeguessr,
   parsePoople,
+  parseOddling,
+  parseFarflung,
 };

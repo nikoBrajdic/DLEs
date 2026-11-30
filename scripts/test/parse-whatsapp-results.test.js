@@ -367,3 +367,35 @@ test("a share URL in the middle of a line is split off, leaving the trailing tex
   assert.equal(blocks[0].row.game, "topfive");
   assert.equal(leftovers[0].text, "a dobro je krenulo");
 });
+
+test("oddling and farflung: native shares and the app's compact lines", () => {
+  const oddNative = single(
+    "oddling. ✦ 2026-11-30\n242/700 points · 6/7 missions landed\n🟩⬜⬛⬜🟪🟨⬜\nHow far can your estimates fly?\nhttps://oddling.io/",
+    "oddling"
+  );
+  assert.equal(oddNative.puzzleDate, "2026-11-30");
+  assert.equal(oddNative.score, 242);
+  assert.equal(oddNative.maxScore, 700);
+  assert.equal(oddNative.grid, "🟩⬜⬛⬜🟪🟨⬜");
+  assert.equal(oddNative.extra.landed, 6);
+  const oddApp = single("🚀 🟩⬜⬛⬜🟪🟨⬜ - 242/700", "oddling");
+  assert.equal(oddApp.format, "app");
+  assert.equal(oddApp.score, 242);
+
+  const ffNative = single(
+    "Farflung #57 · 195/500 km\nUncommon · Rare · Miss · Rare · Miss\nhttps://farflung.game/s/6hxv7t?e=57",
+    "farflung"
+  );
+  assert.equal(ffNative.puzzleNo, 57);
+  assert.equal(ffNative.score, 195);
+  assert.equal(ffNative.maxScore, 500);
+  assert.deepEqual(ffNative.slots, [3, 4, 0, 4, 0]);
+  assert.equal(ffNative.extra.misses, 2);
+  const ffApp = single("🧭 195/500 km - Uncommon · Rare · Miss · Rare · Miss", "farflung");
+  assert.equal(ffApp.format, "app");
+  assert.equal(ffApp.score, 195);
+  const practice = single("Farflung ∞ · 90/500 km*\nMiss · Miss · Miss · Miss · Rare", "farflung");
+  assert.match(practice.notes.join(";"), /not the daily/);
+  assert.match(practice.notes.join(";"), /assisted/);
+  assert.equal(scan("🧭 195/500 km - Uncommon · Rare · Miss · Rare · Miss").fragments.length, 0);
+});

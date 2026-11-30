@@ -161,3 +161,71 @@ export const CONSENT_AND_ADS_JS = `
   return hit || "watching";
 })()
 `;
+
+/**
+ * Oddling's Share hands the report PNG to a share sheet, then the image
+ * clipboard, then a file download, and only writes text when all three fail.
+ * Make those three unavailable so the text path runs and the share hook sees it.
+ */
+const ODDLING_PATCH_JS = `
+(() => {
+  if (window.__dleOddlingPatch) return "already";
+  window.__dleOddlingPatch = true;
+  const hide = (obj, key) => {
+    try { Object.defineProperty(obj, key, { value: undefined, configurable: true }); } catch (e) {}
+  };
+  hide(Navigator.prototype, "share");
+  hide(Navigator.prototype, "canShare");
+  try {
+    navigator.clipboard.write = () =>
+      Promise.reject(new DOMException("blocked", "NotAllowedError"));
+  } catch (e) {}
+  const click = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    if (this.hasAttribute("download") && /^blob:/.test(this.href)) {
+      throw new Error("download blocked");
+    }
+    return click.call(this);
+  };
+  return "patched";
+})()
+`;
+
+/**
+ * Farflung: drop the ad leaderboard and the room it reserves (the ad boxes
+ * are empty because ad hosts are blocked), and answer the one-time
+ * "Keep your results?" prompt with "keep" so the run and streak persist.
+ */
+const FARFLUNG_PATCH_JS = `
+(() => {
+  if (window.__dleFarflungPatch) return "already";
+  window.__dleFarflungPatch = true;
+  const css = document.createElement("style");
+  css.textContent = ".ad-box, aside[class*='ad-'] { display: none !important; }";
+  (document.head || document.documentElement).appendChild(css);
+
+  const root = document.documentElement;
+  const adClasses = ["has-ads", "has-ad-banner", "has-ad-leaderboard", "has-ad-rails"];
+  const strip = () => {
+    if (adClasses.some((c) => root.classList.contains(c))) root.classList.remove(...adClasses);
+  };
+  strip();
+  new MutationObserver(strip).observe(root, { attributes: true, attributeFilter: ["class"] });
+
+  setInterval(() => {
+    const dlg = document.querySelector('[role="dialog"].camp-keep-ask');
+    if (!dlg) return;
+    const box = dlg.querySelector('input[type="checkbox"]');
+    if (box && !box.checked) box.click();
+    const btn = dlg.querySelector(".ff-panel-foot button");
+    if (btn && box && box.checked) btn.click();
+  }, 500);
+  return "patched";
+})()
+`;
+
+/** Per-game page patches, run on every navigation after the share hook. */
+export const GAME_PAGE_PATCHES: Record<string, string> = {
+  oddling: ODDLING_PATCH_JS,
+  farflung: FARFLUNG_PATCH_JS,
+};
